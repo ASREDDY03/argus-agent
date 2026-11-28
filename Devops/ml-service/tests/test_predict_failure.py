@@ -61,6 +61,37 @@ def test_response_contains_prob_failure_key(client):
     assert 'prob_failure' in r.get_json()
 
 
+def test_feature_mismatch_all_failures_guard(client):
+    """Line 288: ValueError recovery path where the retrained model still has no
+    successful builds → guard must return prob_failure=1.0 with a note.
+    """
+    import numpy as np
+    import app as ml_app
+    from sklearn.ensemble import RandomForestClassifier
+
+    n = 15
+    history = [{'duration': 100.0, 'status': 0, 'ts': '2024-01-01 10:00:00'}] * n
+
+    # Stale model trained on 1 raw feature with MIXED classes so it passes the
+    # first no-success guard (line 275) but raises ValueError when predict_proba
+    # receives the 4-column named DataFrame (shape mismatch: 1 vs 4 features).
+    # After the forced retrain the history is all-failure → classes=[0] → line 288.
+    bad_clf = RandomForestClassifier(n_estimators=5, random_state=42)
+    y_mixed = [1 if i % 3 else 0 for i in range(n)]  # has both 0 and 1
+    bad_clf.fit(np.array([[100 + i] for i in range(n)]), y_mixed)
+    ml_app.save_rf_model('all-fail-mismatch', bad_clf)
+    ml_app._rf_trained_on['all-fail-mismatch'] = n  # skip auto-retrain
+
+    r = client.post('/predict-failure', json={
+        'job_name': 'all-fail-mismatch',
+        'history': history,
+    })
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body['prob_failure'] == 1.0
+    assert 'note' in body
+
+
 def test_feature_mismatch_forces_retrain(client):
     """ValueError recovery path (lines 280-290): a model trained on 1 feature
     will raise ValueError when predict_proba is called with 4 features.
