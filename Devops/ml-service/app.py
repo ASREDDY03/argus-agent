@@ -263,12 +263,12 @@ def predict_failure():
     # - rolling_failure_rate: failure rate of the last 5 actual builds
     now = pd.Timestamp.now()
     next_failure_rate = float((1 - df['status'].iloc[:5]).mean())
-    next_features = [[
+    next_features = pd.DataFrame([[
         df['duration'].iloc[0],
         now.hour,
         now.dayofweek,
         next_failure_rate,
-    ]]
+    ]], columns=FEATURE_COLS)
 
     # Guard: if training data has only one class, predict_proba won't have a [1] column
     classes = list(clf.classes_)
