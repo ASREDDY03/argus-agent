@@ -167,14 +167,33 @@ def get_or_train_if_model(job_name):
     n = len(all_durations)
     model = load_if_model(job_name)
 
-    if model is None or n > _if_trained_on.get(job_name, 0):
+    if model is None:
+        # First-time bootstrap — train synchronously so this request gets predictions.
         contamination = _job_contamination(job_name)
         X = np.array(all_durations).reshape(-1, 1)
         model = IsolationForest(contamination=contamination, random_state=42)
         model.fit(X)
         save_if_model(job_name, model)
         _if_trained_on[job_name] = n
-        print(f"[ML] IF model retrained for {job_name} on {n} samples (contamination={contamination:.2f})")
+        print(f"[ML] IF model trained (sync) for {job_name} on {n} samples (contamination={contamination:.2f})")
+    elif n > _if_trained_on.get(job_name, 0):
+        # New data available — retrain off the request path and serve predictions
+        # from the current model. Optimistic update prevents duplicate thread spawns.
+        _if_trained_on[job_name] = n
+
+        def _run(name):
+            try:
+                durations = load_job_durations(name)
+                contamination = _job_contamination(name)
+                new_model = IsolationForest(contamination=contamination, random_state=42)
+                new_model.fit(np.array(durations).reshape(-1, 1))
+                save_if_model(name, new_model)
+                _if_trained_on[name] = len(durations)
+                print(f"[ML] IF model retrained (async) for {name} on {len(durations)} samples (contamination={contamination:.2f})")
+            except Exception as exc:
+                print(f"[ML] async IF retrain error for {name}: {exc}")
+
+        threading.Thread(target=_run, args=(job_name,), daemon=True).start()
 
     return model
 
