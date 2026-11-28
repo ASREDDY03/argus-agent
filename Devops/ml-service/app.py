@@ -31,6 +31,7 @@ _rf_trained_on: dict = {}
 
 def init_db():
     conn = sqlite3.connect(DB_PATH)
+    conn.execute('PRAGMA journal_mode=WAL')
     conn.execute('''
         CREATE TABLE IF NOT EXISTS build_history (
             id        INTEGER PRIMARY KEY AUTOINCREMENT,
