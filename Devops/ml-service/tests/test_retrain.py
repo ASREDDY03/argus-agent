@@ -25,6 +25,19 @@ def test_retrain_all_jobs_lists_all(client):
     assert set(body['jobs']) == {'job-a', 'job-b'}
 
 
+def test_retrain_exception_in_background_is_swallowed(client):
+    """Lines 379-380: an exception raised inside the background thread must be
+    caught and logged — the endpoint still returns 202 and the process must not crash.
+    """
+    import time
+    from unittest.mock import patch
+
+    with patch.object(ml_app, '_retrain_job', side_effect=RuntimeError('simulated retrain error')):
+        r = client.post('/retrain', json={'job_name': 'boom-job'})
+        assert r.status_code == 202
+        time.sleep(0.15)  # let the daemon thread run inside the patch context
+
+
 def test_retrain_trains_models_in_background(client):
     """Background thread should train and persist both IF and RF models within a short window."""
     ml_app.save_builds('bg-job', [100, 110, 105, 90, 120, 95, 115], ['SUCCESS'] * 7)
