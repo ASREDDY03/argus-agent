@@ -105,6 +105,44 @@ def test_zscore_append_when_if_model_misses(client, monkeypatch):
     assert 350 in r.get_json()['anomalies']
 
 
+def test_async_retrain_triggered_on_new_data(client):
+    """When new builds arrive after the initial sync train, IF retraining must
+    happen in the background and update _if_trained_on without blocking the request.
+    """
+    import time
+    import app as ml_app
+
+    base_payload = {
+        'durations': [100, 110, 105, 108, 103, 107, 102],
+        'statuses': ['SUCCESS'] * 7,
+        'latest_status': 'SUCCESS',
+        'latest_duration': 102,
+        'job_name': 'async-retrain-job',
+    }
+
+    # First call: no model → sync train
+    r = client.post('/analyze', json=base_payload)
+    assert r.status_code == 200
+    trained_on_first = ml_app._if_trained_on.get('async-retrain-job', 0)
+    assert trained_on_first > 0
+
+    # Second call with more data: model exists → async retrain
+    r = client.post('/analyze', json={**base_payload,
+        'durations': base_payload['durations'] + [120, 115, 125],
+        'statuses': ['SUCCESS'] * 10,
+    })
+    assert r.status_code == 200
+
+    # Poll until background retrain updates _if_trained_on
+    deadline = time.time() + 5.0
+    while time.time() < deadline:
+        if ml_app._if_trained_on.get('async-retrain-job', 0) > trained_on_first:
+            break
+        time.sleep(0.05)
+
+    assert ml_app._if_trained_on.get('async-retrain-job', 0) > trained_on_first
+
+
 def test_response_contains_anomalies_key(client):
     r = client.post('/analyze', json={
         'durations': [100],
