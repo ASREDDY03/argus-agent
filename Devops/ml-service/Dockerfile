@@ -20,4 +20,6 @@ COPY app.py .
 RUN adduser --system --group appuser && mkdir -p /data && chown appuser:appuser /data
 USER appuser
 EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
 CMD ["gunicorn", "--workers", "2", "--bind", "0.0.0.0:8000", "app:app"]
