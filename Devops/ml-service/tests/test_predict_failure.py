@@ -1,4 +1,5 @@
 """Tests for the /predict-failure endpoint."""
+import pytest
 
 
 def _history(n, status):
@@ -61,6 +62,7 @@ def test_response_contains_prob_failure_key(client):
     assert 'prob_failure' in r.get_json()
 
 
+@pytest.mark.filterwarnings("ignore:X has feature names:UserWarning")
 def test_feature_mismatch_all_failures_guard(client):
     """Line 288: ValueError recovery path where the retrained model still has no
     successful builds → guard must return prob_failure=1.0 with a note.
@@ -92,6 +94,7 @@ def test_feature_mismatch_all_failures_guard(client):
     assert 'note' in body
 
 
+@pytest.mark.filterwarnings("ignore:X has feature names:UserWarning")
 def test_feature_mismatch_forces_retrain(client):
     """ValueError recovery path (lines 280-290): a model trained on 1 feature
     will raise ValueError when predict_proba is called with 4 features.
