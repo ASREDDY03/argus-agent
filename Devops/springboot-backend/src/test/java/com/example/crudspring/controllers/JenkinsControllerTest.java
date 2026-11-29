@@ -8,6 +8,7 @@ import com.example.crudspring.models.AlertRecord;
 import com.example.crudspring.models.JenkinsJob;
 import com.example.crudspring.models.JenkinsBuildSummary;
 import com.example.crudspring.repository.AlertRecordRepository;
+import com.example.crudspring.services.AskArgusService;
 import com.example.crudspring.services.EmployeService;
 import com.example.crudspring.services.JenkinsService;
 import com.example.crudspring.websocket.JenkinsPoller;
@@ -41,6 +42,7 @@ class JenkinsControllerTest {
     @MockBean JenkinsService          jenkinsService;
     @MockBean JenkinsPoller           jenkinsPoller;
     @MockBean AlertRecordRepository   alertRecordRepository;
+    @MockBean AskArgusService         askArgusService;  // added in feat/ask-argus-chat
     @MockBean EmployeService          employeService;   // needed by CrudSpringApplication CommandLineRunner
 
     // ── GET /api/jobs ─────────────────────────────────────────────────────────
