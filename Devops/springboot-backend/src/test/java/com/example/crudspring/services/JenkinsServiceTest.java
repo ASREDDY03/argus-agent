@@ -7,6 +7,7 @@ import com.example.crudspring.models.BuildRecord;
 import com.example.crudspring.models.JenkinsJob;
 import com.example.crudspring.repository.BuildRecordRepository;
 import com.example.crudspring.repository.JenkinsConfigRepository;
+import com.example.crudspring.repository.JobInsightCacheRepository;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,10 +41,11 @@ class JenkinsServiceTest {
     // SimpleMeterRegistry is Micrometer's in-memory impl — Mockito cannot mock MeterRegistry on Java 25
     private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
 
-    @Mock SlackAlertService       slackAlertService;
-    @Mock ClaudeInsightService    claudeInsightService;
-    @Mock JenkinsConfigRepository configRepository;
-    @Mock BuildRecordRepository   buildRecordRepository;
+    @Mock SlackAlertService          slackAlertService;
+    @Mock ClaudeInsightService       claudeInsightService;
+    @Mock JenkinsConfigRepository    configRepository;
+    @Mock BuildRecordRepository      buildRecordRepository;
+    @Mock JobInsightCacheRepository  insightCacheRepository;
 
     // Constructed manually so we can inject the real SimpleMeterRegistry
     private JenkinsService service;
@@ -51,7 +53,7 @@ class JenkinsServiceTest {
     @BeforeEach
     void setUp() {
         service = new JenkinsService(meterRegistry, slackAlertService, claudeInsightService,
-                configRepository, buildRecordRepository);
+                configRepository, buildRecordRepository, insightCacheRepository);
         // Inject @Value fields — Spring doesn't wire these in a plain unit test
         ReflectionTestUtils.setField(service, "defaultJenkinsUrl",   "http://localhost:8080");
         ReflectionTestUtils.setField(service, "defaultJobName",      "test-job");

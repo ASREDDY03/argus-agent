@@ -8,8 +8,10 @@ import com.example.crudspring.models.BuildRecord;
 import com.example.crudspring.models.JenkinsConfig;
 import com.example.crudspring.models.JenkinsJob;
 import com.example.crudspring.models.JenkinsBuildSummary;
+import com.example.crudspring.models.JobInsightCache;
 import com.example.crudspring.repository.BuildRecordRepository;
 import com.example.crudspring.repository.JenkinsConfigRepository;
+import com.example.crudspring.repository.JobInsightCacheRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import jakarta.annotation.PostConstruct;
@@ -81,6 +83,7 @@ public class JenkinsService {
     private final ClaudeInsightService claudeInsightService;
     private final JenkinsConfigRepository configRepository;
     private final BuildRecordRepository buildRecordRepository;
+    private final JobInsightCacheRepository insightCacheRepository;
 
     // Tracks last known status per job for recovery detection
     private final Map<String, String> lastKnownStatus = new ConcurrentHashMap<>();
@@ -193,12 +196,14 @@ public class JenkinsService {
     public JenkinsService(MeterRegistry meterRegistry, SlackAlertService slackAlertService,
                           ClaudeInsightService claudeInsightService,
                           JenkinsConfigRepository configRepository,
-                          BuildRecordRepository buildRecordRepository) {
+                          BuildRecordRepository buildRecordRepository,
+                          JobInsightCacheRepository insightCacheRepository) {
         this.meterRegistry = meterRegistry;
         this.slackAlertService = slackAlertService;
         this.claudeInsightService = claudeInsightService;
         this.configRepository = configRepository;
         this.buildRecordRepository = buildRecordRepository;
+        this.insightCacheRepository = insightCacheRepository;
     }
 
     @PostConstruct
@@ -580,12 +585,84 @@ public class JenkinsService {
                 evictInsightsCache(job.getJobName());          // force fresh ML call
                 JobInsightsResponse insights = getJobInsights(job.getJobName());
                 insightsCache.put(job.getJobName(), insights);
+                persistInsight(job.getJobName(), insights);
                 log.debug("[MONITOR] Cached insights for job={} anomaly={} risk={}",
                     job.getJobName(), insights.anomaly(), insights.riskLevel());
             } catch (Exception e) {
                 log.warn("[MONITOR] Insight check failed for job={}: {}", job.getJobName(), e.getMessage());
             }
         }
+    }
+
+    /** Persists the latest insight result to DB; preserves any existing snooze. */
+    private void persistInsight(String jobName, JobInsightsResponse insights) {
+        try {
+            JobInsightCache cache = insightCacheRepository.findById(jobName)
+                .orElseGet(() -> new JobInsightCache(jobName));
+            cache.setInsight(insights.insight());
+            cache.setAnomaly(insights.anomaly());
+            cache.setRiskLevel(insights.riskLevel());
+            cache.setFailureProbability(insights.failureProbability());
+            cache.setFlakinessScore(insights.flakinessScore());
+            cache.setFlaky(insights.flaky());
+            cache.setHealthScore(insights.healthScore());
+            cache.setConsecutiveFailures(insights.consecutiveFailures());
+            cache.setSlaBreach(insights.slaBreach());
+            cache.setUpdatedAt(java.time.LocalDateTime.now());
+            insightCacheRepository.save(cache);
+        } catch (Exception e) {
+            log.warn("[MONITOR] Failed to persist insight for job={}: {}", jobName, e.getMessage());
+        }
+    }
+
+    /**
+     * Reads the latest cached insight from DB (instant — no ML/AI call).
+     * Falls back to a live call if no cache entry exists yet.
+     */
+    public JobInsightsResponse getCachedJobInsights(String jobName) {
+        return insightCacheRepository.findById(jobName)
+            .map(c -> {
+                // Merge full build history from live (fast — DB only, no Jenkins call)
+                List<JenkinsJob> history = buildRecordRepository
+                    .findByJobNameOrderByTimestampAsc(jobName)
+                    .stream()
+                    .map(r -> new JenkinsJob(r.getJobName(), r.getStatus(), r.getTimestamp(), r.getDurationSeconds()))
+                    .collect(Collectors.toList());
+                return new JobInsightsResponse(
+                    history,
+                    c.getSlaBreach() != null && c.getSlaBreach(),
+                    c.getConsecutiveFailures() != null ? c.getConsecutiveFailures() : 0,
+                    c.getAnomaly() != null && c.getAnomaly(),
+                    c.getInsight() != null ? c.getInsight() : "Analysis pending…",
+                    c.getFailureProbability() != null ? c.getFailureProbability() : 0.0,
+                    c.getRiskLevel() != null ? c.getRiskLevel() : "LOW",
+                    c.getFlakinessScore() != null ? c.getFlakinessScore() : 0.0,
+                    c.getFlaky() != null && c.getFlaky(),
+                    c.getHealthScore() != null ? c.getHealthScore() : 50,
+                    c.isSnoozed()
+                );
+            })
+            .orElseGet(() -> getJobInsights(jobName));  // cold start: run full pipeline once
+    }
+
+    /** Snoozes a job for the given number of hours (suppresses alerts + badges). */
+    public void snoozeJob(String jobName, int hours) {
+        JobInsightCache cache = insightCacheRepository.findById(jobName)
+            .orElseGet(() -> new JobInsightCache(jobName));
+        cache.setSnoozedUntil(java.time.LocalDateTime.now().plusHours(hours));
+        cache.setUpdatedAt(java.time.LocalDateTime.now());
+        insightCacheRepository.save(cache);
+        log.info("[SNOOZE] Snoozed job={} for {}h", jobName, hours);
+    }
+
+    /** Clears the snooze on a job. */
+    public void unsnoozeJob(String jobName) {
+        insightCacheRepository.findById(jobName).ifPresent(cache -> {
+            cache.setSnoozedUntil(null);
+            cache.setUpdatedAt(java.time.LocalDateTime.now());
+            insightCacheRepository.save(cache);
+            log.info("[SNOOZE] Unsnoozed job={}", jobName);
+        });
     }
 
     public void recordJobMetrics(String jobName, String status, long durationSeconds, boolean anomalyDetected) {
@@ -851,7 +928,7 @@ public class JenkinsService {
         int healthScore = computeHealthScore(jobs, streak, riskLevel);
         log.info("[RESULT] job={} anomaly={} risk={} flakiness={} health={}", jobName, anomaly, riskLevel, flakinessScore, healthScore);
         return new JobInsightsResponse(jobs, slaBreach, streak, anomaly, insight,
-            failureProbability, riskLevel, flakinessScore, flakinessScore > 0.4, healthScore);
+            failureProbability, riskLevel, flakinessScore, flakinessScore > 0.4, healthScore, false);
     }
 
     public List<JenkinsJob> getMockJobs() {
@@ -932,7 +1009,7 @@ public class JenkinsService {
         double mockFlakiness = "backend-api".equals(jobName) ? 0.5 : 0.0;
         int healthScore = computeHealthScore(history, consecutiveFailures, riskLevel);
         return new JobInsightsResponse(history, false, consecutiveFailures, anomaly, insight,
-            failureProbability, riskLevel, mockFlakiness, mockFlakiness > 0.4, healthScore);
+            failureProbability, riskLevel, mockFlakiness, mockFlakiness > 0.4, healthScore, false);
     }
 
     /**
