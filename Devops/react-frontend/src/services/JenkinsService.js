@@ -51,6 +51,10 @@ class JenkinsService {
     triggerBuild(jobName) {
         return axios.post(`${API_BASE_URL}/jobs/${encodeURIComponent(jobName)}/trigger`);
     }
+
+    getDoraMetrics() {
+        return axios.get(`${API_BASE_URL}/metrics/dora`);
+    }
 }
 
 export default new JenkinsService(); 

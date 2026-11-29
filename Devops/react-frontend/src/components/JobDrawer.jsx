@@ -5,6 +5,78 @@ import {
     HealthScore, RiskBadge, FlakyBadge, ProbabilityBar, StageTimeline,
 } from './ui/MiniComponents';
 
+// ── Build Trend Chart (SVG bar chart) ────────────────────────────────────────
+function BuildTrendChart({ history }) {
+    const BAR_W   = 10;
+    const BAR_GAP = 3;
+    const H       = 60;
+    const PAD_B   = 14; // bottom padding for x-axis labels
+
+    // Show last 30 builds, oldest→newest left→right
+    const builds = history.slice(-30);
+    if (builds.length < 2) return null;
+
+    const maxDur = Math.max(...builds.map(b => b.duration || 0), 1);
+    const W = builds.length * (BAR_W + BAR_GAP) - BAR_GAP;
+
+    return (
+        <div style={{ marginTop: 16 }}>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>
+                Build Trend — last {builds.length} runs
+                <span style={{ marginLeft: 12, display: 'inline-flex', gap: 10, alignItems: 'center' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <span style={{ width: 8, height: 8, borderRadius: 2, background: '#22c55e', display: 'inline-block' }} />
+                        <span style={{ fontSize: 10 }}>Success</span>
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <span style={{ width: 8, height: 8, borderRadius: 2, background: '#ef4444', display: 'inline-block' }} />
+                        <span style={{ fontSize: 10 }}>Failure</span>
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <span style={{ width: 8, height: 8, borderRadius: 2, background: '#f59e0b', display: 'inline-block' }} />
+                        <span style={{ fontSize: 10 }}>Other</span>
+                    </span>
+                </span>
+            </div>
+            <svg width={W} height={H + PAD_B} style={{ overflow: 'visible', display: 'block' }}>
+                {builds.map((b, i) => {
+                    const dur  = b.duration || 0;
+                    const barH = Math.max(3, Math.round((dur / maxDur) * H));
+                    const x    = i * (BAR_W + BAR_GAP);
+                    const y    = H - barH;
+                    const color = b.status === 'SUCCESS' ? '#22c55e'
+                                : b.status === 'FAILURE' ? '#ef4444'
+                                : '#f59e0b';
+                    const label = `${b.status} · ${dur}s`;
+                    return (
+                        <g key={i}>
+                            <rect
+                                x={x} y={y} width={BAR_W} height={barH}
+                                rx={2} fill={color} opacity={0.85}
+                                style={{ cursor: 'default' }}
+                            >
+                                <title>{label}</title>
+                            </rect>
+                            {/* Tick mark every 5 builds */}
+                            {i % 5 === 0 && (
+                                <text
+                                    x={x + BAR_W / 2} y={H + PAD_B - 1}
+                                    textAnchor="middle"
+                                    style={{ fontSize: 9, fill: 'var(--text-muted)', fontFamily: 'inherit' }}
+                                >
+                                    {builds.length - i}
+                                </text>
+                            )}
+                        </g>
+                    );
+                })}
+                {/* Baseline */}
+                <line x1={0} y1={H} x2={W} y2={H} stroke="var(--border)" strokeWidth={1} />
+            </svg>
+        </div>
+    );
+}
+
 function timeAgo(isoString) {
     if (!isoString) return null;
     const diffMs = Date.now() - new Date(isoString).getTime();
@@ -326,6 +398,14 @@ export default function JobDrawer({
                                             </div>
                                         )
                                     )}
+                                </div>
+                            )}
+
+                            {/* Build trend chart */}
+                            {jobDetails.history && jobDetails.history.length > 1 && (
+                                <div>
+                                    <div className="section-title">Build Trend</div>
+                                    <BuildTrendChart history={jobDetails.history} />
                                 </div>
                             )}
 

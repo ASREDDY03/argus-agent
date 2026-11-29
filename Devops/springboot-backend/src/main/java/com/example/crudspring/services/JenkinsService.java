@@ -1,6 +1,8 @@
 package com.example.crudspring.services;
 
 import com.example.crudspring.dto.DebugConnectionResponse;
+import com.example.crudspring.dto.DoraMetricsResponse;
+import com.example.crudspring.dto.DoraMetricsResponse.JobDoraMetrics;
 import com.example.crudspring.dto.JenkinsConfigView;
 import com.example.crudspring.dto.JobInsightsResponse;
 import com.example.crudspring.dto.StatusResponse;
@@ -30,6 +32,8 @@ import java.util.Base64;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -1104,6 +1108,119 @@ public class JenkinsService {
             log.debug("[STAGES] Not available for job={}: {}", jobName, e.getMessage());
             return java.util.Collections.emptyList();
         }
+    }
+
+    // ── DORA Metrics ─────────────────────────────────────────────────────────────
+
+    /**
+     * Computes the four DORA metrics from persisted build history (30-day window).
+     * No Jenkins or ML calls — pure DB computation, always fast.
+     */
+    public DoraMetricsResponse computeDoraMetrics() {
+        LocalDateTime windowStart = LocalDateTime.now().minusDays(30);
+
+        // All distinct job names that have build records
+        List<String> jobNames = buildRecordRepository.findAll().stream()
+            .map(com.example.crudspring.models.BuildRecord::getJobName)
+            .distinct()
+            .sorted()
+            .collect(Collectors.toList());
+
+        List<JobDoraMetrics> perJob = new ArrayList<>();
+
+        for (String job : jobNames) {
+            List<com.example.crudspring.models.BuildRecord> records =
+                buildRecordRepository.findByJobNameOrderByTimestampAsc(job).stream()
+                    .filter(r -> r.getTimestamp() != null && r.getTimestamp().isAfter(windowStart))
+                    .collect(Collectors.toList());
+
+            if (records.isEmpty()) continue;
+
+            int totalBuilds  = records.size();
+            int successCount = (int) records.stream().filter(r -> "SUCCESS".equalsIgnoreCase(r.getStatus())).count();
+            int failureCount = (int) records.stream().filter(r -> "FAILURE".equalsIgnoreCase(r.getStatus())).count();
+
+            // Deploy frequency: successful builds / days in window (min 1 day)
+            LocalDateTime firstBuild = records.get(0).getTimestamp();
+            double daysInWindow = Math.max(1.0, ChronoUnit.HOURS.between(firstBuild, LocalDateTime.now()) / 24.0);
+            double deployFreqPerDay = successCount / daysInWindow;
+
+            // Lead time (proxy): avg duration of SUCCESS builds, in minutes
+            double leadTimeMinutes = records.stream()
+                .filter(r -> "SUCCESS".equalsIgnoreCase(r.getStatus()) && r.getDurationSeconds() != null)
+                .mapToLong(com.example.crudspring.models.BuildRecord::getDurationSeconds)
+                .average()
+                .orElse(0.0) / 60.0;
+
+            // MTTR: time from first FAILURE in a streak to next SUCCESS, in hours
+            double mttrHours = computeMttr(records);
+
+            // Change failure rate: % of builds that failed
+            double changeFailureRate = totalBuilds > 0 ? (double) failureCount / totalBuilds * 100.0 : 0.0;
+
+            perJob.add(new JobDoraMetrics(
+                job, deployFreqPerDay, mttrHours, changeFailureRate, leadTimeMinutes,
+                totalBuilds, successCount, failureCount,
+                classifyDeployFreq(deployFreqPerDay),
+                classifyMttr(mttrHours),
+                classifyCfr(changeFailureRate)
+            ));
+        }
+
+        if (perJob.isEmpty()) {
+            return new DoraMetricsResponse(perJob, 0, 0, 0, 0, 0, 0, "30");
+        }
+
+        double fleetDeployFreq  = round2(perJob.stream().mapToDouble(JobDoraMetrics::deployFreqPerDay).average().orElse(0));
+        double fleetMttr        = round2(perJob.stream().filter(j -> j.mttrHours() > 0).mapToDouble(JobDoraMetrics::mttrHours).average().orElse(0));
+        double fleetCfr         = round2(perJob.stream().mapToDouble(JobDoraMetrics::changeFailureRate).average().orElse(0));
+        double fleetLeadTime    = round2(perJob.stream().filter(j -> j.leadTimeMinutes() > 0).mapToDouble(JobDoraMetrics::leadTimeMinutes).average().orElse(0));
+        int    totalDeployments = perJob.stream().mapToInt(JobDoraMetrics::successCount).sum();
+        int    totalFailures    = perJob.stream().mapToInt(JobDoraMetrics::failureCount).sum();
+
+        return new DoraMetricsResponse(perJob, fleetDeployFreq, fleetMttr, fleetCfr, fleetLeadTime,
+            totalDeployments, totalFailures, "30");
+    }
+
+    /** Average time (hours) from first failure in a streak to the next success. */
+    private double computeMttr(List<com.example.crudspring.models.BuildRecord> records) {
+        List<Long> gaps = new ArrayList<>();
+        LocalDateTime failureStart = null;
+        for (com.example.crudspring.models.BuildRecord r : records) {
+            if ("FAILURE".equalsIgnoreCase(r.getStatus())) {
+                if (failureStart == null) failureStart = r.getTimestamp();
+            } else if ("SUCCESS".equalsIgnoreCase(r.getStatus()) && failureStart != null) {
+                long gapMs = ChronoUnit.MILLIS.between(failureStart, r.getTimestamp());
+                if (gapMs > 0) gaps.add(gapMs);
+                failureStart = null;
+            }
+        }
+        return round2(gaps.stream().mapToLong(Long::longValue).average().orElse(0.0) / 3_600_000.0);
+    }
+
+    private static double round2(double v) { return Math.round(v * 100.0) / 100.0; }
+
+    // DORA performance classifications (State of DevOps 2023)
+    private static String classifyDeployFreq(double perDay) {
+        if (perDay >= 1.0)   return "Elite";
+        if (perDay >= 0.14)  return "High";    // ~once/week
+        if (perDay >= 0.033) return "Medium";  // ~once/month
+        return "Low";
+    }
+
+    private static String classifyMttr(double hours) {
+        if (hours == 0)   return "N/A";
+        if (hours < 1.0)  return "Elite";
+        if (hours < 24.0) return "High";
+        if (hours < 168.0)return "Medium";     // 1 week
+        return "Low";
+    }
+
+    private static String classifyCfr(double pct) {
+        if (pct <= 5)  return "Elite";
+        if (pct <= 15) return "High";
+        if (pct <= 45) return "Medium";
+        return "Low";
     }
 
     /**
