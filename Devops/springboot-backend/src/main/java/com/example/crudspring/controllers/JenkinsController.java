@@ -26,6 +26,7 @@ import com.example.crudspring.dto.JenkinsConfigView;
 import com.example.crudspring.dto.JobInsightsResponse;
 import com.example.crudspring.dto.StatusResponse;
 import com.example.crudspring.models.AlertRecord;
+import com.example.crudspring.models.FleetHealthSnapshot;
 import com.example.crudspring.models.JobInsightHistory;
 import com.example.crudspring.repository.AlertRecordRepository;
 import com.example.crudspring.services.AskArgusService;
@@ -179,6 +180,19 @@ public class JenkinsController {
     @GetMapping("/api/metrics/dora")
     public DoraMetricsResponse getDoraMetrics() {
         return jenkinsService.computeDoraMetrics();
+    }
+
+    @Operation(summary = "Mock DORA metrics for demo mode")
+    @GetMapping("/api/jenkins/mock/dora")
+    public ResponseEntity<DoraMetricsResponse> getMockDoraMetrics() {
+        if (!demoModeEnabled) return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+        return ResponseEntity.ok(jenkinsService.getMockDoraMetrics());
+    }
+
+    @Operation(summary = "Fleet health score history — last 30 snapshots (oldest→newest)")
+    @GetMapping("/api/metrics/fleet-health")
+    public List<FleetHealthSnapshot> getFleetHealthHistory() {
+        return jenkinsService.getFleetHealthHistory();
     }
 
     @Operation(summary = "Ask Argus — conversational Q&A grounded in live fleet data via Claude")

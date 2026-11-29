@@ -1,5 +1,94 @@
 import React from 'react';
 
+// ── Fleet Health Trend Chart ──────────────────────────────────────────────────
+function FleetHealthChart({ snapshots }) {
+    if (!snapshots || snapshots.length < 2) return null;
+
+    const W = 340, H = 80, PAD_L = 28, PAD_B = 18, PAD_R = 8, PAD_T = 8;
+    const plotW = W - PAD_L - PAD_R;
+    const plotH = H - PAD_T - PAD_B;
+
+    const scores = snapshots.map(s => s.avgHealthScore);
+    const minScore = Math.max(0,  Math.min(...scores) - 5);
+    const maxScore = Math.min(100, Math.max(...scores) + 5);
+    const range = maxScore - minScore || 1;
+
+    const toX = i => PAD_L + (i / (snapshots.length - 1)) * plotW;
+    const toY = v => PAD_T + plotH - ((v - minScore) / range) * plotH;
+
+    const pts = snapshots.map((s, i) => `${toX(i)},${toY(s.avgHealthScore)}`).join(' ');
+    // Close path for area fill
+    const areaPath = `M${toX(0)},${toY(snapshots[0].avgHealthScore)} `
+        + snapshots.map((s, i) => `L${toX(i)},${toY(s.avgHealthScore)}`).join(' ')
+        + ` L${toX(snapshots.length - 1)},${PAD_T + plotH} L${toX(0)},${PAD_T + plotH} Z`;
+
+    // X-axis labels — show first, middle, last dates
+    const labelIdxs = [0, Math.floor(snapshots.length / 2), snapshots.length - 1];
+    const fmtDate = iso => {
+        const d = new Date(iso);
+        return `${d.getMonth() + 1}/${d.getDate()}`;
+    };
+
+    // Healthy threshold line at 80
+    const y80 = toY(80);
+
+    return (
+        <div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>
+                Fleet health trend · last {snapshots.length} readings
+            </div>
+            <svg width={W} height={H} style={{ display: 'block', overflow: 'visible' }}>
+                <defs>
+                    <linearGradient id="healthGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%"   stopColor="#4361ee" stopOpacity="0.3" />
+                        <stop offset="100%" stopColor="#4361ee" stopOpacity="0.02" />
+                    </linearGradient>
+                </defs>
+                {/* Area */}
+                <path d={areaPath} fill="url(#healthGrad)" />
+                {/* Healthy threshold */}
+                {y80 > PAD_T && y80 < PAD_T + plotH && (
+                    <>
+                        <line x1={PAD_L} y1={y80} x2={W - PAD_R} y2={y80}
+                            stroke="#22c55e" strokeWidth={1} strokeDasharray="4 3" opacity={0.5} />
+                        <text x={PAD_L - 2} y={y80 + 3} textAnchor="end"
+                            style={{ fontSize: 8, fill: '#22c55e', fontFamily: 'inherit' }}>80</text>
+                    </>
+                )}
+                {/* Y axis label */}
+                <text x={PAD_L - 2} y={PAD_T + 4} textAnchor="end"
+                    style={{ fontSize: 8, fill: 'var(--text-muted)', fontFamily: 'inherit' }}>
+                    {Math.round(maxScore)}
+                </text>
+                {/* Line */}
+                <polyline points={pts} fill="none" stroke="#4361ee"
+                    strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+                {/* Dots + tooltips */}
+                {snapshots.map((s, i) => {
+                    const dotColor = s.avgHealthScore >= 80 ? '#22c55e'
+                                   : s.avgHealthScore >= 50 ? '#f59e0b' : '#ef4444';
+                    return (
+                        <circle key={i} cx={toX(i)} cy={toY(s.avgHealthScore)} r="3"
+                            fill={dotColor} stroke="var(--surface)" strokeWidth="1.5">
+                            <title>{fmtDate(s.recordedAt)}: {s.avgHealthScore.toFixed(0)} health · {s.anomalyCount} anomalies</title>
+                        </circle>
+                    );
+                })}
+                {/* Baseline */}
+                <line x1={PAD_L} y1={PAD_T + plotH} x2={W - PAD_R} y2={PAD_T + plotH}
+                    stroke="var(--border)" strokeWidth={1} />
+                {/* X labels */}
+                {labelIdxs.map(i => (
+                    <text key={i} x={toX(i)} y={H - 2} textAnchor="middle"
+                        style={{ fontSize: 9, fill: 'var(--text-muted)', fontFamily: 'inherit' }}>
+                        {fmtDate(snapshots[i].recordedAt)}
+                    </text>
+                ))}
+            </svg>
+        </div>
+    );
+}
+
 // ── Colour helpers ────────────────────────────────────────────────────────────
 const PERF_COLORS = {
     Elite:  { text: '#22c55e', bg: 'rgba(34,197,94,0.12)',  border: 'rgba(34,197,94,0.3)'  },
@@ -78,7 +167,7 @@ function DoraCard({ title, value, perf, description, note }) {
 }
 
 // ── Main component ────────────────────────────────────────────────────────────
-export default function DoraMetricsDashboard({ data, loading, onRefresh }) {
+export default function DoraMetricsDashboard({ data, loading, fleetHealth, onRefresh }) {
     if (loading) {
         return (
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '40px 0', color: 'var(--text-muted)', fontSize: 13 }}>
@@ -151,6 +240,21 @@ export default function DoraMetricsDashboard({ data, loading, onRefresh }) {
                     note="Elite: ≤5% · High: ≤15% · Medium: ≤45%"
                 />
             </div>
+
+            {/* Fleet health trend */}
+            {fleetHealth && fleetHealth.length >= 2 && (
+                <div style={{
+                    background: 'var(--surface)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 10,
+                    padding: '14px 18px',
+                }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 10 }}>
+                        Fleet Health Trend
+                    </div>
+                    <FleetHealthChart snapshots={fleetHealth} />
+                </div>
+            )}
 
             {/* Per-job breakdown */}
             {perJobMetrics && perJobMetrics.length > 0 && (

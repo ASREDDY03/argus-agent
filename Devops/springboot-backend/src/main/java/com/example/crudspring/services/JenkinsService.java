@@ -15,6 +15,7 @@ import com.example.crudspring.models.JenkinsBuildSummary;
 import com.example.crudspring.models.JobInsightCache;
 import com.example.crudspring.models.JobInsightHistory;
 import com.example.crudspring.repository.BuildRecordRepository;
+import com.example.crudspring.repository.FleetHealthSnapshotRepository;
 import com.example.crudspring.repository.JenkinsConfigRepository;
 import com.example.crudspring.repository.JobInsightCacheRepository;
 import com.example.crudspring.repository.JobInsightHistoryRepository;
@@ -95,6 +96,7 @@ public class JenkinsService {
     private final JobInsightCacheRepository insightCacheRepository;
     private final JobInsightHistoryRepository insightHistoryRepository;
     private final StageRecordRepository stageRecordRepository;
+    private final FleetHealthSnapshotRepository fleetHealthRepository;
 
     // Tracks last known status per job for recovery detection
     private final Map<String, String> lastKnownStatus = new ConcurrentHashMap<>();
@@ -210,7 +212,8 @@ public class JenkinsService {
                           BuildRecordRepository buildRecordRepository,
                           JobInsightCacheRepository insightCacheRepository,
                           JobInsightHistoryRepository insightHistoryRepository,
-                          StageRecordRepository stageRecordRepository) {
+                          StageRecordRepository stageRecordRepository,
+                          FleetHealthSnapshotRepository fleetHealthRepository) {
         this.meterRegistry = meterRegistry;
         this.slackAlertService = slackAlertService;
         this.claudeInsightService = claudeInsightService;
@@ -219,6 +222,7 @@ public class JenkinsService {
         this.insightCacheRepository = insightCacheRepository;
         this.insightHistoryRepository = insightHistoryRepository;
         this.stageRecordRepository = stageRecordRepository;
+        this.fleetHealthRepository = fleetHealthRepository;
     }
 
     @PostConstruct
@@ -610,6 +614,38 @@ public class JenkinsService {
                 log.warn("[MONITOR] Insight check failed for job={}: {}", job.getJobName(), e.getMessage());
             }
         }
+        recordFleetHealthSnapshot();
+    }
+
+    /** Records a fleet health snapshot at most once per 30 minutes. */
+    private void recordFleetHealthSnapshot() {
+        try {
+            // Rate-limit: skip if a snapshot was recorded within the last 30 minutes
+            fleetHealthRepository.findTopByOrderByRecordedAtDesc().ifPresent(latest -> {
+                if (ChronoUnit.MINUTES.between(latest.getRecordedAt(), java.time.LocalDateTime.now()) < 30) {
+                    throw new RuntimeException("too_soon");
+                }
+            });
+            List<com.example.crudspring.models.JobInsightCache> all = insightCacheRepository.findAll();
+            if (all.isEmpty()) return;
+            double avg = all.stream()
+                .filter(c -> c.getHealthScore() != null)
+                .mapToInt(com.example.crudspring.models.JobInsightCache::getHealthScore)
+                .average().orElse(50.0);
+            int anomalies = (int) all.stream().filter(c -> Boolean.TRUE.equals(c.getAnomaly()) && !c.isSnoozed()).count();
+            fleetHealthRepository.save(new com.example.crudspring.models.FleetHealthSnapshot(
+                java.time.LocalDateTime.now(), round2(avg), all.size(), anomalies));
+            log.debug("[HEALTH] Recorded fleet snapshot: avg={} jobs={} anomalies={}", avg, all.size(), anomalies);
+        } catch (RuntimeException e) {
+            if (!"too_soon".equals(e.getMessage())) {
+                log.warn("[HEALTH] Failed to record fleet snapshot: {}", e.getMessage());
+            }
+        }
+    }
+
+    /** Returns the last 30 fleet health snapshots (oldest→newest) for trend chart. */
+    public List<com.example.crudspring.models.FleetHealthSnapshot> getFleetHealthHistory() {
+        return fleetHealthRepository.findTop30ByOrderByRecordedAtAsc();
     }
 
     /** Persists the latest insight result to DB; preserves any existing snooze. Also appends to history. */
@@ -1031,6 +1067,16 @@ public class JenkinsService {
         ml.setHealthScore(94);
 
         return java.util.Arrays.asList(frontend, backend, ml);
+    }
+
+    /** Mock DORA metrics matching the three demo jobs — used by the demo mode tab. */
+    public DoraMetricsResponse getMockDoraMetrics() {
+        List<JobDoraMetrics> perJob = List.of(
+            new JobDoraMetrics("frontend-deploy", 1.0,  0.0,  0.0,  0.73, 5, 5, 0, "Elite",  "N/A",    "Elite"),
+            new JobDoraMetrics("backend-api",     0.5,  4.0, 40.0,  0.87, 5, 3, 2, "High",   "High",   "Medium"),
+            new JobDoraMetrics("ml-pipeline",     0.9,  0.0,  0.0,  1.48, 5, 5, 0, "High",   "N/A",    "Elite")
+        );
+        return new DoraMetricsResponse(perJob, 0.80, 4.0, 13.3, 1.03, 13, 2, "30 (demo)");
     }
 
     public JobInsightsResponse getMockJobInsights(String jobName) {

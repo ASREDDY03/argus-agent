@@ -40,6 +40,7 @@ class JenkinsDashboardComponent extends Component {
             loadingAlerts: false,
             doraData: null,
             loadingDora: false,
+            fleetHealthData: null,
             showChat: false,
             chatMessages: [],
             chatLoading: false,
@@ -182,10 +183,30 @@ class JenkinsDashboardComponent extends Component {
     }
 
     loadMetricsTab() {
+        const { demoMode } = this.state;
         this.setState({ loadingDora: true });
-        JenkinsService.getDoraMetrics()
+        const doraCall = demoMode
+            ? JenkinsService.getMockDoraMetrics()
+            : JenkinsService.getDoraMetrics();
+        doraCall
             .then(res => this.setState({ doraData: res.data, loadingDora: false }))
             .catch(() => this.setState({ loadingDora: false }));
+        // Fleet health history (not available in demo — skip)
+        if (!demoMode) {
+            JenkinsService.getFleetHealthHistory()
+                .then(res => this.setState({ fleetHealthData: res.data || [] }))
+                .catch(() => {});
+        } else {
+            // Synthetic demo trend: incident dip then recovery over 10 days
+            const now = Date.now();
+            const mockHealth = [75, 68, 55, 50, 58, 65, 72, 74, 76, 75].map((s, i) => ({
+                recordedAt: new Date(now - (9 - i) * 86400000).toISOString(),
+                avgHealthScore: s,
+                jobCount: 3,
+                anomalyCount: s < 60 ? 2 : s < 70 ? 1 : 0,
+            }));
+            this.setState({ fleetHealthData: mockHealth });
+        }
     }
 
     sendChatMessage() {
@@ -294,7 +315,7 @@ class JenkinsDashboardComponent extends Component {
         const { jobs, loading, error, jobDetails, jobSummary, jobStages, selectedJob, showDetails,
                 showConfig, demoMode, activeTab, search, statusFilter, darkMode, jenkinsConfig,
                 triggeringJob, triggerMsg, trendsData, loadingTrends, wsConnected,
-                alerts, loadingAlerts, doraData, loadingDora, incidents,
+                alerts, loadingAlerts, doraData, loadingDora, fleetHealthData, incidents,
                 showChat, chatMessages, chatLoading, chatInput } = this.state;
 
         // Memoize filtered list — recompute when jobs, search, or statusFilter changes.
@@ -828,6 +849,7 @@ class JenkinsDashboardComponent extends Component {
                         <DoraMetricsDashboard
                             data={doraData}
                             loading={loadingDora}
+                            fleetHealth={fleetHealthData}
                             onRefresh={() => this.loadMetricsTab()}
                         />
                     )}
