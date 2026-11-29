@@ -8,6 +8,7 @@ import {
 } from './ui/MiniComponents';
 import JobDrawer from './JobDrawer';
 import ConfigModal from './ConfigModal';
+import DoraMetricsDashboard from './DoraMetricsDashboard';
 
 // ── Main component ─────────────────────────────────────────────────────────────
 
@@ -36,6 +37,8 @@ class JenkinsDashboardComponent extends Component {
             loadingTrends: false,
             alerts: [],
             loadingAlerts: false,
+            doraData: null,
+            loadingDora: false,
             wsConnected: false,
             jenkinsConfig: {
                 url: 'http://localhost:8080',
@@ -172,6 +175,13 @@ class JenkinsDashboardComponent extends Component {
             .catch(() => this.setState({ loadingAlerts: false }));
     }
 
+    loadMetricsTab() {
+        this.setState({ loadingDora: true });
+        JenkinsService.getDoraMetrics()
+            .then(res => this.setState({ doraData: res.data, loadingDora: false }))
+            .catch(() => this.setState({ loadingDora: false }));
+    }
+
     fetchIncidents() {
         fetch('/api/fleet/incidents')
             .then(r => r.json())
@@ -252,7 +262,7 @@ class JenkinsDashboardComponent extends Component {
         const { jobs, loading, error, jobDetails, jobSummary, jobStages, selectedJob, showDetails,
                 showConfig, demoMode, activeTab, search, statusFilter, darkMode, jenkinsConfig,
                 triggeringJob, triggerMsg, trendsData, loadingTrends, wsConnected,
-                alerts, loadingAlerts, incidents } = this.state;
+                alerts, loadingAlerts, doraData, loadingDora, incidents } = this.state;
 
         // Memoize filtered list — recompute when jobs, search, or statusFilter changes.
         if (this._filteredDeps?.[0] !== jobs || this._filteredDeps?.[1] !== search
@@ -380,6 +390,12 @@ class JenkinsDashboardComponent extends Component {
                                 {alerts.filter(a => (Date.now() - new Date(a.timestamp)) < 86400000).length}
                             </span>
                         )}
+                    </button>
+                    <button
+                        className={`argus-tab${activeTab === 'metrics' ? ' active' : ''}`}
+                        onClick={() => { this.setState({ activeTab: 'metrics' }); this.loadMetricsTab(); }}
+                    >
+                        ◈ Metrics
                     </button>
                     <button
                         className={`argus-tab${activeTab === 'grafana' ? ' active' : ''}`}
@@ -764,6 +780,15 @@ class JenkinsDashboardComponent extends Component {
                                 </div>
                             )}
                         </div>
+                    )}
+
+                    {/* ── Metrics tab ── */}
+                    {activeTab === 'metrics' && (
+                        <DoraMetricsDashboard
+                            data={doraData}
+                            loading={loadingDora}
+                            onRefresh={() => this.loadMetricsTab()}
+                        />
                     )}
 
                     {/* ── Monitoring tab ── */}

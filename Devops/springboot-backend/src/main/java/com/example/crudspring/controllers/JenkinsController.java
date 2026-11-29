@@ -18,6 +18,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import com.example.crudspring.dto.DebugConnectionResponse;
+import com.example.crudspring.dto.DoraMetricsResponse;
 import com.example.crudspring.dto.JenkinsConfigView;
 import com.example.crudspring.dto.JobInsightsResponse;
 import com.example.crudspring.dto.StatusResponse;
@@ -159,6 +160,12 @@ public class JenkinsController {
     @GetMapping("/api/fleet/incidents")
     public List<Map<String, Object>> getFleetIncidents() {
         return jenkinsService.getFleetIncidents();
+    }
+
+    @Operation(summary = "DORA metrics computed from 30-day build history (deploy freq, lead time, MTTR, change failure rate)")
+    @GetMapping("/api/metrics/dora")
+    public DoraMetricsResponse getDoraMetrics() {
+        return jenkinsService.computeDoraMetrics();
     }
 
     @Operation(summary = "Jenkins build webhook — triggers immediate analysis for the notified job")
