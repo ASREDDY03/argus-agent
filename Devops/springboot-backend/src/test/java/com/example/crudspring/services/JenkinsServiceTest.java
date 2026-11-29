@@ -5,10 +5,13 @@ import com.example.crudspring.dto.JobInsightsResponse;
 import com.example.crudspring.dto.StatusResponse;
 import com.example.crudspring.models.BuildRecord;
 import com.example.crudspring.models.JenkinsJob;
+import com.example.crudspring.models.StageRecord;
 import com.example.crudspring.repository.BuildRecordRepository;
+import com.example.crudspring.repository.FleetHealthSnapshotRepository;
 import com.example.crudspring.repository.JenkinsConfigRepository;
 import com.example.crudspring.repository.JobInsightCacheRepository;
 import com.example.crudspring.repository.JobInsightHistoryRepository;
+import com.example.crudspring.repository.StageRecordRepository;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -48,6 +51,8 @@ class JenkinsServiceTest {
     @Mock BuildRecordRepository         buildRecordRepository;
     @Mock JobInsightCacheRepository     insightCacheRepository;
     @Mock JobInsightHistoryRepository   insightHistoryRepository;
+    @Mock StageRecordRepository         stageRecordRepository;
+    @Mock FleetHealthSnapshotRepository fleetHealthRepository;
 
     // Constructed manually so we can inject the real SimpleMeterRegistry
     private JenkinsService service;
@@ -56,7 +61,7 @@ class JenkinsServiceTest {
     void setUp() {
         service = new JenkinsService(meterRegistry, slackAlertService, claudeInsightService,
                 configRepository, buildRecordRepository, insightCacheRepository,
-                insightHistoryRepository);
+                insightHistoryRepository, stageRecordRepository, fleetHealthRepository);
         // Inject @Value fields — Spring doesn't wire these in a plain unit test
         ReflectionTestUtils.setField(service, "defaultJenkinsUrl",   "http://localhost:8080");
         ReflectionTestUtils.setField(service, "defaultJobName",      "test-job");
@@ -414,5 +419,227 @@ class JenkinsServiceTest {
         String csv = service.exportBuildHistoryCsv("job-z");
         long dataRows = csv.lines().filter(l -> !l.startsWith("build_number")).count();
         assertThat(dataRows).isEqualTo(3);
+    }
+
+    // ── DORA metrics — classification helpers ─────────────────────────────────
+
+    @Test
+    void computeDoraMetrics_noBuilds_returnsEmptyResponse() {
+        when(buildRecordRepository.findAll()).thenReturn(List.of());
+        var result = service.computeDoraMetrics();
+        assertThat(result.perJobMetrics()).isEmpty();
+        assertThat(result.totalDeployments()).isEqualTo(0);
+        assertThat(result.totalFailures()).isEqualTo(0);
+    }
+
+    @Test
+    void computeDoraMetrics_allSuccessBuilds_changeFailureRateIsZero() {
+        LocalDateTime base = LocalDateTime.now().minusDays(7);
+        List<BuildRecord> records = List.of(
+                new BuildRecord("my-job", 1, "SUCCESS", 60L, base),
+                new BuildRecord("my-job", 2, "SUCCESS", 60L, base.plusHours(24)),
+                new BuildRecord("my-job", 3, "SUCCESS", 60L, base.plusHours(48))
+        );
+        when(buildRecordRepository.findAll()).thenReturn(records);
+        when(buildRecordRepository.findByJobNameOrderByTimestampAsc("my-job")).thenReturn(records);
+        var result = service.computeDoraMetrics();
+        assertThat(result.perJobMetrics()).hasSize(1);
+        assertThat(result.perJobMetrics().get(0).changeFailureRate()).isEqualTo(0.0);
+        assertThat(result.perJobMetrics().get(0).successCount()).isEqualTo(3);
+        assertThat(result.perJobMetrics().get(0).failureCount()).isEqualTo(0);
+    }
+
+    @Test
+    void computeDoraMetrics_allFailureBuilds_changeFailureRateIsHundred() {
+        LocalDateTime base = LocalDateTime.now().minusDays(5);
+        List<BuildRecord> records = List.of(
+                new BuildRecord("my-job", 1, "FAILURE", 30L, base),
+                new BuildRecord("my-job", 2, "FAILURE", 30L, base.plusHours(24))
+        );
+        when(buildRecordRepository.findAll()).thenReturn(records);
+        when(buildRecordRepository.findByJobNameOrderByTimestampAsc("my-job")).thenReturn(records);
+        var result = service.computeDoraMetrics();
+        assertThat(result.perJobMetrics().get(0).changeFailureRate()).isEqualTo(100.0);
+        assertThat(result.perJobMetrics().get(0).deployPerf()).isEqualTo("Low"); // 0 successes → 0/day
+        assertThat(result.totalDeployments()).isEqualTo(0);
+        assertThat(result.totalFailures()).isEqualTo(2);
+    }
+
+    @Test
+    void computeDoraMetrics_mixedBuilds_mttrComputedCorrectly() {
+        // FAILURE then SUCCESS 2h later → MTTR = 2h
+        LocalDateTime base = LocalDateTime.now().minusDays(3);
+        List<BuildRecord> records = List.of(
+                new BuildRecord("my-job", 1, "SUCCESS", 60L, base),
+                new BuildRecord("my-job", 2, "FAILURE", 30L, base.plusHours(24)),
+                new BuildRecord("my-job", 3, "SUCCESS", 60L, base.plusHours(26)) // 2h recovery
+        );
+        when(buildRecordRepository.findAll()).thenReturn(records);
+        when(buildRecordRepository.findByJobNameOrderByTimestampAsc("my-job")).thenReturn(records);
+        var result = service.computeDoraMetrics();
+        double mttr = result.perJobMetrics().get(0).mttrHours();
+        assertThat(mttr).isEqualTo(2.0);
+    }
+
+    @Test
+    void computeDoraMetrics_deployPerf_eliteThreshold() {
+        // ≥1 success/day over 1 day → Elite
+        LocalDateTime base = LocalDateTime.now().minusHours(23);
+        List<BuildRecord> records = List.of(
+                new BuildRecord("my-job", 1, "SUCCESS", 60L, base),
+                new BuildRecord("my-job", 2, "SUCCESS", 60L, base.plusHours(2))
+        );
+        when(buildRecordRepository.findAll()).thenReturn(records);
+        when(buildRecordRepository.findByJobNameOrderByTimestampAsc("my-job")).thenReturn(records);
+        var result = service.computeDoraMetrics();
+        assertThat(result.perJobMetrics().get(0).deployPerf()).isEqualTo("Elite");
+    }
+
+    @Test
+    void computeDoraMetrics_windowDays_isThirty() {
+        when(buildRecordRepository.findAll()).thenReturn(List.of());
+        assertThat(service.computeDoraMetrics().windowDays()).isEqualTo("30");
+    }
+
+    // ── getStageAnalytics ─────────────────────────────────────────────────────
+
+    @Test
+    void getStageAnalytics_noRecords_returnsEmptyResponse() {
+        when(stageRecordRepository.findByJobNameOrderByBuildNumberAsc("empty-job")).thenReturn(List.of());
+        var result = service.getStageAnalytics("empty-job");
+        assertThat(result.stages()).isEmpty();
+        assertThat(result.buildsAnalyzed()).isEqualTo(0);
+        assertThat(result.bottleneckStage()).isNull();
+        assertThat(result.failureHotspot()).isNull();
+    }
+
+    @Test
+    void getStageAnalytics_singleStage_singleBuild_fullPipelinePercent() {
+        LocalDateTime ts = LocalDateTime.now();
+        List<StageRecord> records = List.of(
+                new StageRecord("my-job", 1, "Build", 120L, "SUCCESS", ts)
+        );
+        when(stageRecordRepository.findByJobNameOrderByBuildNumberAsc("my-job")).thenReturn(records);
+        var result = service.getStageAnalytics("my-job");
+        assertThat(result.stages()).hasSize(1);
+        assertThat(result.stages().get(0).pctOfPipeline()).isEqualTo(100.0);
+        assertThat(result.stages().get(0).avgDurationSeconds()).isEqualTo(120.0);
+        assertThat(result.bottleneckStage()).isEqualTo("Build");
+        assertThat(result.failureHotspot()).isNull(); // no failures
+    }
+
+    @Test
+    void getStageAnalytics_twoStages_sortedSlowestFirst() {
+        LocalDateTime ts = LocalDateTime.now();
+        List<StageRecord> records = List.of(
+                new StageRecord("my-job", 1, "Test",  30L, "SUCCESS", ts),
+                new StageRecord("my-job", 1, "Build", 90L, "SUCCESS", ts)
+        );
+        when(stageRecordRepository.findByJobNameOrderByBuildNumberAsc("my-job")).thenReturn(records);
+        var result = service.getStageAnalytics("my-job");
+        assertThat(result.stages().get(0).stageName()).isEqualTo("Build");   // slowest first
+        assertThat(result.stages().get(1).stageName()).isEqualTo("Test");
+        assertThat(result.bottleneckStage()).isEqualTo("Build");
+    }
+
+    @Test
+    void getStageAnalytics_failedStage_identifiedAsHotspot() {
+        LocalDateTime ts = LocalDateTime.now();
+        List<StageRecord> records = List.of(
+                new StageRecord("my-job", 1, "Build",  60L, "SUCCESS", ts),
+                new StageRecord("my-job", 1, "Deploy", 30L, "FAILED",  ts),
+                new StageRecord("my-job", 2, "Build",  60L, "SUCCESS", ts.plusHours(1)),
+                new StageRecord("my-job", 2, "Deploy", 30L, "FAILED",  ts.plusHours(1))
+        );
+        when(stageRecordRepository.findByJobNameOrderByBuildNumberAsc("my-job")).thenReturn(records);
+        var result = service.getStageAnalytics("my-job");
+        assertThat(result.failureHotspot()).isEqualTo("Deploy");
+        var deploy = result.stages().stream()
+                .filter(s -> "Deploy".equals(s.stageName())).findFirst().orElseThrow();
+        assertThat(deploy.failureRate()).isEqualTo(1.0);
+        assertThat(deploy.failureCount()).isEqualTo(2);
+    }
+
+    @Test
+    void getStageAnalytics_durationHistory_cappedAtTwenty() {
+        LocalDateTime ts = LocalDateTime.now();
+        // 25 builds for a single stage
+        List<StageRecord> records = new ArrayList<>();
+        for (int i = 1; i <= 25; i++) {
+            records.add(new StageRecord("my-job", i, "Build", (long) i * 10, "SUCCESS", ts.plusMinutes(i)));
+        }
+        when(stageRecordRepository.findByJobNameOrderByBuildNumberAsc("my-job")).thenReturn(records);
+        var result = service.getStageAnalytics("my-job");
+        assertThat(result.stages().get(0).durationHistory()).hasSize(20);
+        // Last 20 builds: build 6..25 → durations 60..250
+        assertThat(result.stages().get(0).durationHistory().get(0)).isEqualTo(60L);
+    }
+
+    @Test
+    void getStageAnalytics_buildsAnalyzed_countsDistinctBuilds() {
+        LocalDateTime ts = LocalDateTime.now();
+        List<StageRecord> records = List.of(
+                new StageRecord("my-job", 1, "Build",  60L, "SUCCESS", ts),
+                new StageRecord("my-job", 1, "Test",   30L, "SUCCESS", ts),
+                new StageRecord("my-job", 2, "Build",  60L, "SUCCESS", ts.plusHours(1)),
+                new StageRecord("my-job", 2, "Test",   30L, "SUCCESS", ts.plusHours(1))
+        );
+        when(stageRecordRepository.findByJobNameOrderByBuildNumberAsc("my-job")).thenReturn(records);
+        var result = service.getStageAnalytics("my-job");
+        assertThat(result.buildsAnalyzed()).isEqualTo(2); // 2 distinct build numbers
+    }
+
+    // ── recordFleetHealthSnapshot — rate-limiting ─────────────────────────────
+
+    @Test
+    void recordFleetHealthSnapshot_noInsights_skipsWrite() {
+        when(fleetHealthRepository.findTopByOrderByRecordedAtDesc()).thenReturn(java.util.Optional.empty());
+        when(insightCacheRepository.findAll()).thenReturn(List.of());
+        // Should not throw and should NOT save anything
+        ReflectionTestUtils.invokeMethod(service, "recordFleetHealthSnapshot");
+        org.mockito.Mockito.verify(fleetHealthRepository, org.mockito.Mockito.never())
+                .save(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void recordFleetHealthSnapshot_tooSoon_skipsWrite() {
+        // Latest snapshot recorded 10 minutes ago — within the 30-minute window
+        com.example.crudspring.models.FleetHealthSnapshot recent =
+                new com.example.crudspring.models.FleetHealthSnapshot(
+                        LocalDateTime.now().minusMinutes(10), 80.0, 3, 0);
+        when(fleetHealthRepository.findTopByOrderByRecordedAtDesc()).thenReturn(java.util.Optional.of(recent));
+        ReflectionTestUtils.invokeMethod(service, "recordFleetHealthSnapshot");
+        org.mockito.Mockito.verify(fleetHealthRepository, org.mockito.Mockito.never())
+                .save(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void recordFleetHealthSnapshot_oldEnough_savesSnapshot() {
+        // Latest snapshot 35 minutes ago — outside the 30-minute window
+        com.example.crudspring.models.FleetHealthSnapshot old =
+                new com.example.crudspring.models.FleetHealthSnapshot(
+                        LocalDateTime.now().minusMinutes(35), 75.0, 2, 1);
+        when(fleetHealthRepository.findTopByOrderByRecordedAtDesc()).thenReturn(java.util.Optional.of(old));
+
+        com.example.crudspring.models.JobInsightCache job = new com.example.crudspring.models.JobInsightCache("job-a");
+        job.setHealthScore(90);
+        job.setAnomaly(false);
+        when(insightCacheRepository.findAll()).thenReturn(List.of(job));
+
+        ReflectionTestUtils.invokeMethod(service, "recordFleetHealthSnapshot");
+        org.mockito.Mockito.verify(fleetHealthRepository)
+                .save(org.mockito.ArgumentMatchers.any(com.example.crudspring.models.FleetHealthSnapshot.class));
+    }
+
+    @Test
+    void recordFleetHealthSnapshot_noHistory_savesFirstSnapshot() {
+        when(fleetHealthRepository.findTopByOrderByRecordedAtDesc()).thenReturn(java.util.Optional.empty());
+        com.example.crudspring.models.JobInsightCache job = new com.example.crudspring.models.JobInsightCache("job-b");
+        job.setHealthScore(70);
+        job.setAnomaly(true);
+        when(insightCacheRepository.findAll()).thenReturn(List.of(job));
+        ReflectionTestUtils.invokeMethod(service, "recordFleetHealthSnapshot");
+        org.mockito.Mockito.verify(fleetHealthRepository)
+                .save(org.mockito.ArgumentMatchers.any(com.example.crudspring.models.FleetHealthSnapshot.class));
     }
 }
