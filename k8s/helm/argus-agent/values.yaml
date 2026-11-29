@@ -1,0 +1,152 @@
+# ── Argus Agent Helm Values ──────────────────────────────────────────────────
+# Override any of these in your own values file:
+#   helm install argus-agent ./helm/argus-agent -f my-values.yaml
+
+# ---------------------------------------------------------------------------
+# Global image registry (set to your private registry if needed)
+# ---------------------------------------------------------------------------
+image:
+  registry: ""          # e.g. "ghcr.io/asreddy03" — empty = DockerHub / local
+  pullPolicy: IfNotPresent
+
+# ---------------------------------------------------------------------------
+# Backend (Spring Boot, port 8020)
+# ---------------------------------------------------------------------------
+backend:
+  image: argus-backend
+  tag: latest
+  replicas: 1
+  port: 8020
+
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+  # Jenkins connection — override via --set or a secret values file
+  jenkins:
+    url: "http://host.docker.internal:8080"
+    job: "frontend-deploy"
+    user: "admin"
+    token: ""            # set via --set backend.jenkins.token=<token>
+
+  # AI / alerting (leave blank to disable each feature)
+  anthropicApiKey: ""    # --set backend.anthropicApiKey=sk-ant-...
+  slackWebhookUrl: ""    # --set backend.slackWebhookUrl=https://hooks.slack.com/...
+
+  # Liveness / readiness via Spring Boot Actuator
+  probes:
+    liveness:
+      path: /actuator/health
+      initialDelaySeconds: 60
+      periodSeconds: 15
+      failureThreshold: 3
+    readiness:
+      path: /actuator/health
+      initialDelaySeconds: 30
+      periodSeconds: 10
+      failureThreshold: 5
+
+# ---------------------------------------------------------------------------
+# ML service (Python / Flask, port 8000)
+# ---------------------------------------------------------------------------
+mlService:
+  image: argus-ml-service
+  tag: latest
+  replicas: 1
+  port: 8000
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+  persistence:
+    enabled: true
+    size: 1Gi
+    storageClass: ""     # "" = cluster default
+
+  probes:
+    liveness:
+      path: /health
+      initialDelaySeconds: 15
+      periodSeconds: 10
+    readiness:
+      path: /health
+      initialDelaySeconds: 10
+      periodSeconds: 5
+
+# ---------------------------------------------------------------------------
+# Frontend (React / serve, port 3000)
+# ---------------------------------------------------------------------------
+frontend:
+  image: argus-frontend
+  tag: latest
+  replicas: 1
+  port: 3000
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+# ---------------------------------------------------------------------------
+# MySQL 8
+# ---------------------------------------------------------------------------
+mysql:
+  image: mysql
+  tag: "8"
+  port: 3306
+
+  auth:
+    database: argus_db
+    username: argus_user
+    password: ""         # --set mysql.auth.password=<password>  (required)
+    rootPassword: ""     # --set mysql.auth.rootPassword=<password>  (required)
+
+  persistence:
+    enabled: true
+    size: 5Gi
+    storageClass: ""
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+# ---------------------------------------------------------------------------
+# Ingress
+# ---------------------------------------------------------------------------
+ingress:
+  enabled: true
+  className: nginx       # nginx ingress controller
+  host: argus.example.com
+  tls:
+    enabled: false       # set to true + provide secretName for HTTPS
+    secretName: argus-tls
+
+# ---------------------------------------------------------------------------
+# Horizontal Pod Autoscaler for the backend
+# ---------------------------------------------------------------------------
+autoscaling:
+  enabled: false         # enable once HPA metrics-server is available
+  minReplicas: 1
+  maxReplicas: 3
+  targetCPUUtilizationPercentage: 70
+
+# ---------------------------------------------------------------------------
+# Namespace (created by the chart if it does not already exist)
+# ---------------------------------------------------------------------------
+namespace: argus-agent

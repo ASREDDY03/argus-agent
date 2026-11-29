@@ -1,0 +1,36 @@
+Argus Agent has been deployed!
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Release:   {{ .Release.Name }}
+  Namespace: {{ .Values.namespace }}
+  Version:   {{ .Chart.AppVersion }}
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+{{- if .Values.ingress.enabled }}
+Access the dashboard at:
+  http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.host }}/
+
+  API docs:  http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.host }}/swagger-ui/index.html
+{{- else }}
+Ingress is disabled. Port-forward the frontend to access locally:
+  kubectl port-forward -n {{ .Values.namespace }} \
+    svc/{{ include "argus-agent.fullname" . }}-frontend {{ .Values.frontend.port }}:{{ .Values.frontend.port }}
+  Open http://localhost:{{ .Values.frontend.port }}
+{{- end }}
+
+Check pod status:
+  kubectl get pods -n {{ .Values.namespace }}
+
+Stream backend logs:
+  kubectl logs -n {{ .Values.namespace }} \
+    -l app.kubernetes.io/component=backend -f
+
+{{- if .Values.autoscaling.enabled }}
+HPA is enabled ({{ .Values.autoscaling.minReplicas }}–{{ .Values.autoscaling.maxReplicas }} replicas):
+  kubectl get hpa -n {{ .Values.namespace }}
+{{- else }}
+To enable autoscaling (requires metrics-server):
+  helm upgrade {{ .Release.Name }} ./helm/argus-agent \
+    --set autoscaling.enabled=true \
+    --reuse-values
+{{- end }}
