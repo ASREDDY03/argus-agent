@@ -1,6 +1,7 @@
 package com.example.crudspring.dto;
 
 import com.example.crudspring.models.JenkinsJob;
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -18,5 +19,6 @@ public record JobInsightsResponse(
     double flakinessScore,
     boolean flaky,
     int healthScore,
-    boolean snoozed
+    boolean snoozed,
+    LocalDateTime updatedAt
 ) {}

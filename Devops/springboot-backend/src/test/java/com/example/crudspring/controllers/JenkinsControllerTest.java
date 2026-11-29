@@ -70,7 +70,7 @@ class JenkinsControllerTest {
     @Test
     void getJobDetails_returns200WithInsights() throws Exception {
         JobInsightsResponse insights = new JobInsightsResponse(
-            List.of(), false, 0, false, "Normal", 0.1, "LOW", 0.0, false, 80, false);
+            List.of(), false, 0, false, "Normal", 0.1, "LOW", 0.0, false, 80, false, null);
         when(jenkinsService.getCachedJobInsights("my-pipeline")).thenReturn(insights);
 
         mvc.perform(get("/api/jobs/my-pipeline"))

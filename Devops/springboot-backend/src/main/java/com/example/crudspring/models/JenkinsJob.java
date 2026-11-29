@@ -17,6 +17,7 @@ public class JenkinsJob {
     private Integer consecutiveFailures;
     private Boolean slaBreach;
     private Integer healthScore; // 0–100 composite: success rate + trend + streak + risk
+    private Boolean snoozed;     // true while snoozed_until is in the future
 
     public JenkinsJob() {}
 
@@ -51,4 +52,6 @@ public class JenkinsJob {
     public void setSlaBreach(Boolean slaBreach) { this.slaBreach = slaBreach; }
     public Integer getHealthScore() { return healthScore; }
     public void setHealthScore(Integer healthScore) { this.healthScore = healthScore; }
+    public Boolean getSnoozed() { return snoozed; }
+    public void setSnoozed(Boolean snoozed) { this.snoozed = snoozed; }
 } 
