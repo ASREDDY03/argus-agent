@@ -63,6 +63,14 @@ class JenkinsService {
     getStageAnalytics(jobName) {
         return axios.get(`${API_BASE_URL}/jobs/${encodeURIComponent(jobName)}/stages/analytics`);
     }
+
+    getMockDoraMetrics() {
+        return axios.get(`${API_BASE_URL}/jenkins/mock/dora`);
+    }
+
+    getFleetHealthHistory() {
+        return axios.get(`${API_BASE_URL}/metrics/fleet-health`);
+    }
 }
 
 export default new JenkinsService(); 
