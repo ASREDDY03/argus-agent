@@ -722,16 +722,16 @@ class JenkinsDashboardComponent extends Component {
                             <div className="grafana-panel">
                                 <div className="grafana-panel-header">
                                     <div className="grafana-panel-title">▦ Jenkins Pipelines</div>
-                                    <a href="http://localhost:3001/d/jenkins-pipelines" target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">Open ↗</a>
+                                    <a href="/grafana/d/jenkins-pipelines" target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">Open ↗</a>
                                 </div>
-                                <iframe src="http://localhost:3001/d/jenkins-pipelines/argus-agent-jenkins-pipelines?orgId=1&refresh=30s&kiosk" height="560" title="Jenkins Pipelines" />
+                                <iframe src="/grafana/d/jenkins-pipelines/argus-agent-jenkins-pipelines?orgId=1&refresh=30s&kiosk" height="560" title="Jenkins Pipelines" />
                             </div>
                             <div className="grafana-panel">
                                 <div className="grafana-panel-header">
                                     <div className="grafana-panel-title">▦ Argus Overview</div>
-                                    <a href="http://localhost:3001/d/argus-overview" target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">Open ↗</a>
+                                    <a href="/grafana/d/argus-overview" target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">Open ↗</a>
                                 </div>
-                                <iframe src="http://localhost:3001/d/argus-overview/argus-agent-overview?orgId=1&refresh=30s&kiosk" height="460" title="Argus Overview" />
+                                <iframe src="/grafana/d/argus-overview/argus-agent-overview?orgId=1&refresh=30s&kiosk" height="460" title="Argus Overview" />
                             </div>
                         </div>
                     )}
