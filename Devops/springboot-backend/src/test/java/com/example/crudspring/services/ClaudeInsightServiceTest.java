@@ -32,8 +32,11 @@ class ClaudeInsightServiceTest {
     @BeforeEach
     void setUp() {
         service = new ClaudeInsightService();
-        ReflectionTestUtils.setField(service, "restTemplate", mockRestTemplate);
-        ReflectionTestUtils.setField(service, "ollamaUrl", "http://localhost:11434");
+        // Service uses two separate RestTemplate fields — inject the same mock into both
+        // so tests can stub Claude calls, Ollama calls, or both in sequence.
+        ReflectionTestUtils.setField(service, "claudeRestTemplate", mockRestTemplate);
+        ReflectionTestUtils.setField(service, "ollamaRestTemplate",  mockRestTemplate);
+        ReflectionTestUtils.setField(service, "ollamaUrl",   "http://localhost:11434");
         ReflectionTestUtils.setField(service, "ollamaModel", "qwen2.5-coder:14b");
     }
 

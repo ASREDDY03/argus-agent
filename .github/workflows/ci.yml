@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "feat/**"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  # ── Backend (Spring Boot) ───────────────────────────────────────────────────
+  backend:
+    name: Backend — Java 17 / Maven
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: Devops/springboot-backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+          cache: maven
+
+      - name: Run tests
+        run: ./mvnw test --no-transfer-progress
+
+      - name: Upload JaCoCo coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-report
+          path: Devops/springboot-backend/target/site/jacoco/
+          if-no-files-found: ignore
+
+  # ── Frontend (React) ────────────────────────────────────────────────────────
+  frontend:
+    name: Frontend — Node 20 / React
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: Devops/react-frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: Devops/react-frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test -- --watchAll=false --passWithNoTests
+
+      - name: Build (production bundle)
+        run: npm run build
+
+  # ── ML service (Python / Flask) ─────────────────────────────────────────────
+  ml-service:
+    name: ML service — Python 3.11 / lint
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: Devops/ml-service
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Syntax check (py_compile)
+        run: python -m py_compile app.py && echo "✓ app.py syntax OK"
