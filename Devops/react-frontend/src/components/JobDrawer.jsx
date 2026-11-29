@@ -11,6 +11,33 @@ export default function JobDrawer({
     onClose, onTriggerBuild,
 }) {
     const drawerTrends = jobDetails ? computeTrends(jobDetails.history || []) : null;
+    const [snoozing, setSnoozing] = React.useState(false);
+
+    const handleSnooze = async (e) => {
+        e.stopPropagation();
+        setSnoozing(true);
+        try {
+            await fetch(`/api/jobs/${encodeURIComponent(selectedJob.jobName)}/snooze`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ hours: 4 }),
+            });
+            onClose(); // close drawer so list refreshes on next WS push
+        } catch (_) {
+            setSnoozing(false);
+        }
+    };
+
+    const handleUnsnooze = async (e) => {
+        e.stopPropagation();
+        setSnoozing(true);
+        try {
+            await fetch(`/api/jobs/${encodeURIComponent(selectedJob.jobName)}/snooze`, { method: 'DELETE' });
+            onClose();
+        } catch (_) {
+            setSnoozing(false);
+        }
+    };
 
     return (
         <>
@@ -32,6 +59,29 @@ export default function JobDrawer({
                                 {triggeringJob === selectedJob?.jobName ? '…' : '▶ Trigger Build'}
                             </button>
                         )}
+                        {!demoMode && jobDetails && (jobDetails.anomaly || jobDetails.flaky) && (
+                            jobDetails.snoozed ? (
+                                <button
+                                    className="btn btn-sm"
+                                    style={{ background: 'rgba(99,102,241,0.1)', color: '#818cf8', border: '1px solid rgba(99,102,241,0.25)' }}
+                                    onClick={handleUnsnooze}
+                                    disabled={snoozing}
+                                    title="Remove snooze — resume alerts"
+                                >
+                                    {snoozing ? '…' : '🔔 Unsnooze'}
+                                </button>
+                            ) : (
+                                <button
+                                    className="btn btn-sm"
+                                    style={{ background: 'rgba(245,158,11,0.1)', color: '#f59e0b', border: '1px solid rgba(245,158,11,0.25)' }}
+                                    onClick={handleSnooze}
+                                    disabled={snoozing}
+                                    title="Snooze alerts for 4 hours"
+                                >
+                                    {snoozing ? '…' : '🔕 Snooze 4h'}
+                                </button>
+                            )
+                        )}
                         <button className="close-btn" onClick={onClose}>×</button>
                     </div>
                 </div>
@@ -51,6 +101,14 @@ export default function JobDrawer({
                                     {jobDetails.insight || 'No insight available for this build.'}
                                 </div>
                             </div>
+
+                            {/* Snoozed indicator */}
+                            {jobDetails.snoozed && (
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', background: 'rgba(99,102,241,0.08)', borderRadius: 6, border: '1px solid rgba(99,102,241,0.2)' }}>
+                                    <span style={{ fontSize: 13 }}>🔕</span>
+                                    <span style={{ fontSize: 12, color: '#818cf8', fontWeight: 500 }}>Snoozed — alerts suppressed for this job</span>
+                                </div>
+                            )}
 
                             {/* Anomaly flag */}
                             {jobDetails.anomaly && (

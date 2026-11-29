@@ -7,39 +7,43 @@
   "panels": [
     {
       "id": 1,
-      "title": "Total Builds",
+      "title": "Monitored Jobs",
+      "description": "Total number of Jenkins jobs tracked by Argus Agent",
       "type": "stat",
       "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
       "datasource": "Prometheus",
-      "targets": [{ "expr": "sum(jenkins_builds_last_build_result_ordinal)", "legendFormat": "Total Builds" }],
+      "targets": [{ "expr": "count(jenkins_job_status)", "legendFormat": "Jobs" }],
       "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "blue", "value": null }] } } }
     },
     {
       "id": 2,
-      "title": "Successful Builds",
+      "title": "Healthy Jobs",
+      "description": "Jobs whose last build succeeded",
       "type": "stat",
       "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
       "datasource": "Prometheus",
-      "targets": [{ "expr": "count(jenkins_builds_last_build_result_ordinal == 0)", "legendFormat": "Success" }],
+      "targets": [{ "expr": "count(jenkins_job_status == 1)", "legendFormat": "Success" }],
       "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "green", "value": null }] } } }
     },
     {
       "id": 3,
-      "title": "Failed Builds",
+      "title": "Failing Jobs",
+      "description": "Jobs whose last build failed",
       "type": "stat",
       "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
       "datasource": "Prometheus",
-      "targets": [{ "expr": "count(jenkins_builds_last_build_result_ordinal == 1)", "legendFormat": "Failed" }],
+      "targets": [{ "expr": "count(jenkins_job_status == 0)", "legendFormat": "Failed" }],
       "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "red", "value": null }] } } }
     },
     {
       "id": 4,
-      "title": "Jobs in Queue",
+      "title": "Anomaly Jobs",
+      "description": "Jobs currently flagged with an ML anomaly",
       "type": "stat",
       "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
       "datasource": "Prometheus",
-      "targets": [{ "expr": "jenkins_queue_size_value", "legendFormat": "Queued" }],
-      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "yellow", "value": null }] } } }
+      "targets": [{ "expr": "count(jenkins_job_anomaly == 1) or vector(0)", "legendFormat": "Anomalies" }],
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 1 }, { "color": "red", "value": 3 }] } } }
     },
     {
       "id": 10,
@@ -85,11 +89,12 @@
     },
     {
       "id": 5,
-      "title": "Build Duration per Job (last build — raw)",
+      "title": "Build Duration per Job (last build)",
+      "description": "Current build duration from Argus Agent's jenkins_job_duration_seconds gauge",
       "type": "bargauge",
       "gridPos": { "x": 0, "y": 12, "w": 24, "h": 8 },
       "datasource": "Prometheus",
-      "targets": [{ "expr": "jenkins_builds_last_build_duration_milliseconds / 1000", "legendFormat": "{{job}}" }],
+      "targets": [{ "expr": "jenkins_job_duration_seconds", "legendFormat": "{{job}}" }],
       "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "horizontal" },
       "fieldConfig": {
         "defaults": {
@@ -104,12 +109,13 @@
     },
     {
       "id": 6,
-      "title": "Build Result per Job",
+      "title": "Build Status per Job (1=success, 0=failure)",
+      "description": "jenkins_job_status gauge — 1=SUCCESS, 0=FAILURE",
       "type": "table",
       "gridPos": { "x": 0, "y": 20, "w": 24, "h": 8 },
       "datasource": "Prometheus",
       "targets": [
-        { "expr": "jenkins_builds_last_build_result_ordinal", "legendFormat": "{{job}}", "instant": true }
+        { "expr": "jenkins_job_status", "legendFormat": "{{job}}", "instant": true }
       ],
       "transformations": [{ "id": "organize", "options": {} }]
     },

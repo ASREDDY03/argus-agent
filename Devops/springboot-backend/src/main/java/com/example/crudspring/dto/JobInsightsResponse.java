@@ -17,5 +17,6 @@ public record JobInsightsResponse(
     String riskLevel,
     double flakinessScore,
     boolean flaky,
-    int healthScore
+    int healthScore,
+    boolean snoozed
 ) {}

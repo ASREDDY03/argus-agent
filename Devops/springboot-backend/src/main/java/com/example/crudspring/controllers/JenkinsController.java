@@ -1,5 +1,6 @@
 package com.example.crudspring.controllers;
 
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -55,10 +56,28 @@ public class JenkinsController {
         return jenkinsService.getAllJobs();
     }
 
-    @Operation(summary = "Full ML insights for one job (anomaly, risk, flakiness, history)")
+    @Operation(summary = "Full ML insights for one job — served from DB cache (instant)")
     @GetMapping("/api/jobs/{jobName}")
     public JobInsightsResponse getJobDetails(@PathVariable String jobName) {
-        return jenkinsService.getJobInsights(jobName);
+        return jenkinsService.getCachedJobInsights(jobName);
+    }
+
+    @Operation(summary = "Snooze alerts/badges for a job (default 4h)")
+    @PostMapping("/api/jobs/{jobName}/snooze")
+    public ResponseEntity<Map<String, String>> snoozeJob(
+            @PathVariable String jobName,
+            @RequestBody(required = false) Map<String, Object> body) {
+        int hours = 4;
+        if (body != null && body.get("hours") instanceof Number n) hours = n.intValue();
+        jenkinsService.snoozeJob(jobName, hours);
+        return ResponseEntity.ok(Map.of("status", "snoozed", "hours", String.valueOf(hours)));
+    }
+
+    @Operation(summary = "Remove snooze on a job")
+    @DeleteMapping("/api/jobs/{jobName}/snooze")
+    public ResponseEntity<Map<String, String>> unsnoozeJob(@PathVariable String jobName) {
+        jenkinsService.unsnoozeJob(jobName);
+        return ResponseEntity.ok(Map.of("status", "unsnoozed"));
     }
 
     @GetMapping("/api/jobs/{jobName}/summary")
