@@ -17,6 +17,8 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import com.example.crudspring.dto.AskArgusRequest;
+import com.example.crudspring.dto.AskArgusResponse;
 import com.example.crudspring.dto.DebugConnectionResponse;
 import com.example.crudspring.dto.DoraMetricsResponse;
 import com.example.crudspring.dto.JenkinsConfigView;
@@ -25,6 +27,7 @@ import com.example.crudspring.dto.StatusResponse;
 import com.example.crudspring.models.AlertRecord;
 import com.example.crudspring.models.JobInsightHistory;
 import com.example.crudspring.repository.AlertRecordRepository;
+import com.example.crudspring.services.AskArgusService;
 import com.example.crudspring.services.JenkinsService;
 import com.example.crudspring.models.JenkinsJob;
 import com.example.crudspring.models.JenkinsBuildSummary;
@@ -41,15 +44,18 @@ public class JenkinsController {
     private final JenkinsService jenkinsService;
     private final JenkinsPoller jenkinsPoller;
     private final AlertRecordRepository alertRecordRepository;
+    private final AskArgusService askArgusService;
 
     @Value("${demo.mode.enabled:false}")
     private boolean demoModeEnabled;
 
     public JenkinsController(JenkinsService jenkinsService, JenkinsPoller jenkinsPoller,
-                             AlertRecordRepository alertRecordRepository) {
+                             AlertRecordRepository alertRecordRepository,
+                             AskArgusService askArgusService) {
         this.jenkinsService        = jenkinsService;
         this.jenkinsPoller         = jenkinsPoller;
         this.alertRecordRepository = alertRecordRepository;
+        this.askArgusService       = askArgusService;
     }
 
     @Operation(summary = "List all monitored jobs with latest status and ML scores")
@@ -166,6 +172,12 @@ public class JenkinsController {
     @GetMapping("/api/metrics/dora")
     public DoraMetricsResponse getDoraMetrics() {
         return jenkinsService.computeDoraMetrics();
+    }
+
+    @Operation(summary = "Ask Argus — conversational Q&A grounded in live fleet data via Claude")
+    @PostMapping("/api/argus/ask")
+    public AskArgusResponse askArgus(@Valid @RequestBody AskArgusRequest request) {
+        return askArgusService.ask(request.question());
     }
 
     @Operation(summary = "Jenkins build webhook — triggers immediate analysis for the notified job")

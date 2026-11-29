@@ -55,6 +55,10 @@ class JenkinsService {
     getDoraMetrics() {
         return axios.get(`${API_BASE_URL}/metrics/dora`);
     }
+
+    askArgus(question) {
+        return axios.post(`${API_BASE_URL}/argus/ask`, { question });
+    }
 }
 
 export default new JenkinsService(); 
