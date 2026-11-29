@@ -27,7 +27,8 @@ class JenkinsDashboardComponent extends Component {
             demoMode: false,
             activeTab: 'jobs',
             search: '',
-            statusFilter: 'all',   // 'all' | 'SUCCESS' | 'FAILURE' | 'anomaly'
+            statusFilter: 'all',   // 'all' | 'SUCCESS' | 'FAILURE' | 'anomaly' | 'flaky' | 'snoozed'
+            incidents: [],
             darkMode: localStorage.getItem('argus-dark-mode') === 'true',
             triggeringJob: null,
             triggerMsg: null,
@@ -64,6 +65,7 @@ class JenkinsDashboardComponent extends Component {
             .catch(() => {});
         this.fetchJobs();
         this.connectWebSocket();
+        this.fetchIncidents();
     }
 
     componentWillUnmount() {
@@ -83,6 +85,7 @@ class JenkinsDashboardComponent extends Component {
                     const jobs = JSON.parse(event.data);
                     if (Array.isArray(jobs) && jobs.length > 0) {
                         this.setState({ jobs, loading: false });
+                        this.fetchIncidents();
                     }
                 } catch (_) {}
             };
@@ -169,6 +172,13 @@ class JenkinsDashboardComponent extends Component {
             .catch(() => this.setState({ loadingAlerts: false }));
     }
 
+    fetchIncidents() {
+        fetch('/api/fleet/incidents')
+            .then(r => r.json())
+            .then(data => this.setState({ incidents: Array.isArray(data) ? data : [] }))
+            .catch(() => {});
+    }
+
     closeDrawer() {
         this.setState({ showDetails: false, selectedJob: null, jobDetails: null, jobSummary: null });
     }
@@ -242,7 +252,7 @@ class JenkinsDashboardComponent extends Component {
         const { jobs, loading, error, jobDetails, jobSummary, jobStages, selectedJob, showDetails,
                 showConfig, demoMode, activeTab, search, statusFilter, darkMode, jenkinsConfig,
                 triggeringJob, triggerMsg, trendsData, loadingTrends, wsConnected,
-                alerts, loadingAlerts } = this.state;
+                alerts, loadingAlerts, incidents } = this.state;
 
         // Memoize filtered list — recompute when jobs, search, or statusFilter changes.
         if (this._filteredDeps?.[0] !== jobs || this._filteredDeps?.[1] !== search
@@ -251,6 +261,8 @@ class JenkinsDashboardComponent extends Component {
                 const matchesSearch = !search || j.jobName.toLowerCase().includes(search.toLowerCase());
                 const matchesStatus = statusFilter === 'all'
                     || (statusFilter === 'anomaly' ? j.anomaly
+                        : statusFilter === 'flaky' ? j.flaky
+                        : statusFilter === 'snoozed' ? j.snoozed
                         : j.status === statusFilter);
                 return matchesSearch && matchesStatus;
             });
@@ -410,6 +422,41 @@ class JenkinsDashboardComponent extends Component {
                     {/* ── Jobs tab ── */}
                     {activeTab === 'jobs' && (
                         <>
+                            {/* Fleet incidents banner */}
+                            {!demoMode && incidents.length > 0 && (
+                                <div className="banner error" style={{ alignItems: 'flex-start', flexDirection: 'column', gap: 8 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
+                                        <span style={{ fontSize: 15 }}>🚨</span>
+                                        <span style={{ fontWeight: 600 }}>
+                                            {incidents.length} active incident{incidents.length > 1 ? 's' : ''} — {incidents.filter(i => i.riskLevel === 'HIGH').length} HIGH risk
+                                        </span>
+                                        <button
+                                            onClick={() => this.setState({ statusFilter: 'anomaly' })}
+                                            className="btn btn-sm"
+                                            style={{ marginLeft: 'auto', background: 'rgba(239,68,68,0.15)', color: '#ef4444', border: '1px solid rgba(239,68,68,0.3)' }}
+                                        >
+                                            Filter →
+                                        </button>
+                                    </div>
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, paddingLeft: 24 }}>
+                                        {incidents.slice(0, 5).map(inc => (
+                                            <span
+                                                key={inc.jobName}
+                                                style={{ fontSize: 11, padding: '2px 8px', borderRadius: 4,
+                                                    background: inc.riskLevel === 'HIGH' ? 'rgba(239,68,68,0.15)' : 'rgba(245,158,11,0.15)',
+                                                    color: inc.riskLevel === 'HIGH' ? '#ef4444' : '#f59e0b',
+                                                    cursor: 'pointer' }}
+                                                onClick={() => { const j = jobs.find(x => x.jobName === inc.jobName); if (j) this.fetchJobDetails(j); }}
+                                            >
+                                                {inc.jobName}
+                                                {inc.consecutiveFailures > 0 && ` ×${inc.consecutiveFailures}`}
+                                            </span>
+                                        ))}
+                                        {incidents.length > 5 && <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>+{incidents.length - 5} more</span>}
+                                    </div>
+                                </div>
+                            )}
+
                             <div className="stats-row">
                                 <div className="stat-card">
                                     <div className="stat-label">Total Pipelines</div>
@@ -458,6 +505,8 @@ class JenkinsDashboardComponent extends Component {
                                         { key: 'SUCCESS', label: 'Passing' },
                                         { key: 'FAILURE', label: 'Failing' },
                                         { key: 'anomaly', label: 'Anomaly' },
+                                        { key: 'flaky',   label: 'Flaky' },
+                                        { key: 'snoozed', label: '🔕 Snoozed' },
                                     ].map(({ key, label }) => (
                                         <button
                                             key={key}
@@ -521,6 +570,7 @@ class JenkinsDashboardComponent extends Component {
                                                 <td><span className="ts-text">{formatTs(job.timestamp)}</span></td>
                                                 <td>
                                                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                                        {job.snoozed && <span style={{ fontSize: 11, color: '#818cf8' }}>🔕 Snoozed</span>}
                                                         {job.anomaly && <span className="anomaly-badge">⚠ Anomaly</span>}
                                                         <StreakBadge count={job.consecutiveFailures} />
                                                         <SlaBadge breach={job.slaBreach} />

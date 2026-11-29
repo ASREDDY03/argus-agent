@@ -5,6 +5,17 @@ import {
     HealthScore, RiskBadge, FlakyBadge, ProbabilityBar, StageTimeline,
 } from './ui/MiniComponents';
 
+function timeAgo(isoString) {
+    if (!isoString) return null;
+    const diffMs = Date.now() - new Date(isoString).getTime();
+    const diffMin = Math.round(diffMs / 60000);
+    if (diffMin < 1) return 'just now';
+    if (diffMin === 1) return '1 min ago';
+    if (diffMin < 60) return `${diffMin} min ago`;
+    const diffH = Math.floor(diffMin / 60);
+    return diffH === 1 ? '1 hr ago' : `${diffH} hrs ago`;
+}
+
 export default function JobDrawer({
     selectedJob, jobDetails, jobSummary, jobStages,
     demoMode, triggeringJob,
@@ -12,6 +23,16 @@ export default function JobDrawer({
 }) {
     const drawerTrends = jobDetails ? computeTrends(jobDetails.history || []) : null;
     const [snoozing, setSnoozing] = React.useState(false);
+    const [insightHistory, setInsightHistory] = React.useState(null);
+    const [historyOpen, setHistoryOpen] = React.useState(false);
+
+    const loadHistory = () => {
+        if (insightHistory !== null || demoMode || !selectedJob) return;
+        fetch(`/api/jobs/${encodeURIComponent(selectedJob.jobName)}/insights/history`)
+            .then(r => r.json())
+            .then(data => setInsightHistory(Array.isArray(data) ? data : []))
+            .catch(() => setInsightHistory([]));
+    };
 
     const handleSnooze = async (e) => {
         e.stopPropagation();
@@ -96,7 +117,14 @@ export default function JobDrawer({
                         <>
                             {/* AI Insight */}
                             <div className="insight-box">
-                                <div className="insight-header">✦ AI Insight</div>
+                                <div className="insight-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                    <span>✦ AI Insight</span>
+                                    {jobDetails.updatedAt && (
+                                        <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 400 }}>
+                                            Analyzed {timeAgo(jobDetails.updatedAt)}
+                                        </span>
+                                    )}
+                                </div>
                                 <div className="insight-text">
                                     {jobDetails.insight || 'No insight available for this build.'}
                                 </div>
@@ -260,6 +288,44 @@ export default function JobDrawer({
                                 <div>
                                     <div className="section-title">Pipeline Stages</div>
                                     <StageTimeline stages={jobStages} />
+                                </div>
+                            )}
+
+                            {/* AI Insight History */}
+                            {!demoMode && (
+                                <div>
+                                    <div
+                                        className="section-title"
+                                        style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8 }}
+                                        onClick={() => { setHistoryOpen(h => !h); if (!historyOpen) loadHistory(); }}
+                                    >
+                                        <span>✦ Insight History</span>
+                                        <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 'auto' }}>
+                                            {historyOpen ? '▲ hide' : '▼ show'}
+                                        </span>
+                                    </div>
+                                    {historyOpen && (
+                                        insightHistory === null ? (
+                                            <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '8px 0' }}>Loading…</div>
+                                        ) : insightHistory.length === 0 ? (
+                                            <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '8px 0' }}>No history yet — monitor hasn't run.</div>
+                                        ) : (
+                                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                                {insightHistory.map((h, i) => (
+                                                    <div key={i} style={{ background: 'var(--surface-2)', borderRadius: 6, padding: '8px 10px', borderLeft: `3px solid ${h.anomaly ? '#f59e0b' : '#22c55e'}` }}>
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                                                            <span style={{ fontSize: 10, fontWeight: 700, color: h.riskLevel === 'HIGH' ? '#ef4444' : h.riskLevel === 'MEDIUM' ? '#f59e0b' : '#22c55e' }}>
+                                                                {h.riskLevel}
+                                                            </span>
+                                                            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{timeAgo(h.recordedAt)}</span>
+                                                            {h.anomaly && <span style={{ fontSize: 10, color: '#f59e0b' }}>⚠ anomaly</span>}
+                                                        </div>
+                                                        <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.4 }}>{h.insight || '—'}</div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )
+                                    )}
                                 </div>
                             )}
 

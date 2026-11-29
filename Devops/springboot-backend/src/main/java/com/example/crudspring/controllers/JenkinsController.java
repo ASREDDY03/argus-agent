@@ -22,6 +22,7 @@ import com.example.crudspring.dto.JenkinsConfigView;
 import com.example.crudspring.dto.JobInsightsResponse;
 import com.example.crudspring.dto.StatusResponse;
 import com.example.crudspring.models.AlertRecord;
+import com.example.crudspring.models.JobInsightHistory;
 import com.example.crudspring.repository.AlertRecordRepository;
 import com.example.crudspring.services.JenkinsService;
 import com.example.crudspring.models.JenkinsJob;
@@ -146,6 +147,43 @@ public class JenkinsController {
     @PostMapping("/api/jobs/{jobName}/trigger")
     public StatusResponse triggerBuild(@PathVariable String jobName) {
         return jenkinsService.triggerBuild(jobName);
+    }
+
+    @Operation(summary = "Last 10 AI insight snapshots for a job (history)")
+    @GetMapping("/api/jobs/{jobName}/insights/history")
+    public List<JobInsightHistory> getInsightHistory(@PathVariable String jobName) {
+        return jenkinsService.getInsightHistory(jobName);
+    }
+
+    @Operation(summary = "All actively-anomalous non-snoozed jobs (fleet incidents)")
+    @GetMapping("/api/fleet/incidents")
+    public List<Map<String, Object>> getFleetIncidents() {
+        return jenkinsService.getFleetIncidents();
+    }
+
+    @Operation(summary = "Jenkins build webhook — triggers immediate analysis for the notified job")
+    @PostMapping("/api/jenkins/webhook")
+    public ResponseEntity<Map<String, String>> handleJenkinsWebhook(
+            @RequestBody Map<String, Object> payload) {
+        // Jenkins Notification Plugin format: {"name":"my-job","build":{"phase":"COMPLETED","status":"FAILURE"}}
+        String jobName = (String) payload.get("name");
+        if (jobName == null || jobName.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "missing 'name' field"));
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> build = payload.get("build") instanceof Map
+            ? (Map<String, Object>) payload.get("build") : Map.of();
+        String phase = (String) build.getOrDefault("phase", "");
+        // Only process completed builds
+        if (!"COMPLETED".equalsIgnoreCase(phase) && !"FINALIZED".equalsIgnoreCase(phase)) {
+            return ResponseEntity.ok(Map.of("status", "ignored", "phase", phase));
+        }
+        // Run analysis in background thread so the webhook returns immediately
+        new Thread(() -> {
+            jenkinsService.refreshJobFromWebhook(jobName);
+            jenkinsPoller.pushNow();
+        }).start();
+        return ResponseEntity.ok(Map.of("status", "accepted", "job", jobName));
     }
 
     @GetMapping("/api/alerts")
