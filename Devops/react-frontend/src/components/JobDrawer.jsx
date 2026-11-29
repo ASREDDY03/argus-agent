@@ -4,6 +4,8 @@ import {
     Sparkline, StatusDots, TrendBadge, StreakBadge, SlaBadge,
     HealthScore, RiskBadge, FlakyBadge, ProbabilityBar, StageTimeline,
 } from './ui/MiniComponents';
+import StageAnalytics from './StageAnalytics';
+import JenkinsService from '../services/JenkinsService';
 
 // ── Build Trend Chart (SVG bar chart) ────────────────────────────────────────
 function BuildTrendChart({ history }) {
@@ -97,6 +99,17 @@ export default function JobDrawer({
     const [snoozing, setSnoozing] = React.useState(false);
     const [insightHistory, setInsightHistory] = React.useState(null);
     const [historyOpen, setHistoryOpen] = React.useState(false);
+    const [stageAnalytics, setStageAnalytics] = React.useState(null);
+    const [stageAnalyticsOpen, setStageAnalyticsOpen] = React.useState(false);
+    const [loadingStageAnalytics, setLoadingStageAnalytics] = React.useState(false);
+
+    const loadStageAnalytics = () => {
+        if (stageAnalytics !== null || demoMode || !selectedJob) return;
+        setLoadingStageAnalytics(true);
+        JenkinsService.getStageAnalytics(selectedJob.jobName)
+            .then(r => { setStageAnalytics(r.data); setLoadingStageAnalytics(false); })
+            .catch(() => { setStageAnalytics({ buildsAnalyzed: 0, stages: [] }); setLoadingStageAnalytics(false); });
+    };
 
     const loadHistory = () => {
         if (insightHistory !== null || demoMode || !selectedJob) return;
@@ -355,11 +368,37 @@ export default function JobDrawer({
                                 </div>
                             )}
 
-                            {/* Pipeline stages */}
+                            {/* Pipeline stages — latest build */}
                             {jobStages && jobStages.length > 0 && (
                                 <div>
                                     <div className="section-title">Pipeline Stages</div>
                                     <StageTimeline stages={jobStages} />
+                                </div>
+                            )}
+
+                            {/* Stage analytics — cross-build aggregate */}
+                            {!demoMode && jobStages && jobStages.length > 0 && (
+                                <div>
+                                    <div
+                                        className="section-title"
+                                        style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8 }}
+                                        onClick={() => {
+                                            const next = !stageAnalyticsOpen;
+                                            setStageAnalyticsOpen(next);
+                                            if (next) loadStageAnalytics();
+                                        }}
+                                    >
+                                        <span>◈ Stage Analytics</span>
+                                        <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 'auto' }}>
+                                            {stageAnalyticsOpen ? '▲ hide' : '▼ show'}
+                                        </span>
+                                    </div>
+                                    {stageAnalyticsOpen && (
+                                        <StageAnalytics
+                                            data={stageAnalytics}
+                                            loading={loadingStageAnalytics}
+                                        />
+                                    )}
                                 </div>
                             )}
 

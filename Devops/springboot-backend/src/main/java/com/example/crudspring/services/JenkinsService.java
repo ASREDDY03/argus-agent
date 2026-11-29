@@ -3,6 +3,8 @@ package com.example.crudspring.services;
 import com.example.crudspring.dto.DebugConnectionResponse;
 import com.example.crudspring.dto.DoraMetricsResponse;
 import com.example.crudspring.dto.DoraMetricsResponse.JobDoraMetrics;
+import com.example.crudspring.dto.StageAnalyticsResponse;
+import com.example.crudspring.dto.StageAnalyticsResponse.StageStats;
 import com.example.crudspring.dto.JenkinsConfigView;
 import com.example.crudspring.dto.JobInsightsResponse;
 import com.example.crudspring.dto.StatusResponse;
@@ -16,6 +18,7 @@ import com.example.crudspring.repository.BuildRecordRepository;
 import com.example.crudspring.repository.JenkinsConfigRepository;
 import com.example.crudspring.repository.JobInsightCacheRepository;
 import com.example.crudspring.repository.JobInsightHistoryRepository;
+import com.example.crudspring.repository.StageRecordRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import jakarta.annotation.PostConstruct;
@@ -91,6 +94,7 @@ public class JenkinsService {
     private final BuildRecordRepository buildRecordRepository;
     private final JobInsightCacheRepository insightCacheRepository;
     private final JobInsightHistoryRepository insightHistoryRepository;
+    private final StageRecordRepository stageRecordRepository;
 
     // Tracks last known status per job for recovery detection
     private final Map<String, String> lastKnownStatus = new ConcurrentHashMap<>();
@@ -205,7 +209,8 @@ public class JenkinsService {
                           JenkinsConfigRepository configRepository,
                           BuildRecordRepository buildRecordRepository,
                           JobInsightCacheRepository insightCacheRepository,
-                          JobInsightHistoryRepository insightHistoryRepository) {
+                          JobInsightHistoryRepository insightHistoryRepository,
+                          StageRecordRepository stageRecordRepository) {
         this.meterRegistry = meterRegistry;
         this.slackAlertService = slackAlertService;
         this.claudeInsightService = claudeInsightService;
@@ -213,6 +218,7 @@ public class JenkinsService {
         this.buildRecordRepository = buildRecordRepository;
         this.insightCacheRepository = insightCacheRepository;
         this.insightHistoryRepository = insightHistoryRepository;
+        this.stageRecordRepository = stageRecordRepository;
     }
 
     @PostConstruct
@@ -1080,6 +1086,8 @@ public class JenkinsService {
 
     /**
      * Fetches pipeline stage breakdown for the latest build via the Pipeline API.
+     * As a side-effect, persists each stage to the stage_history table so that
+     * cross-build analytics accumulate over time.
      * Returns an empty list for freestyle jobs (they have no stages).
      */
     @SuppressWarnings("unchecked")
@@ -1092,22 +1100,108 @@ public class JenkinsService {
             List<Map<String, Object>> raw = (List<Map<String, Object>>) body.get("stages");
             if (raw == null) return java.util.Collections.emptyList();
 
+            // Extract build number from wfapi response ("id" field)
+            Integer buildNumber = null;
+            Object idObj = body.get("id");
+            if (idObj != null) {
+                try { buildNumber = Integer.parseInt(idObj.toString()); } catch (NumberFormatException ignored) {}
+            }
+
             List<Map<String, Object>> stages = new java.util.ArrayList<>();
             for (Map<String, Object> s : raw) {
+                String stageName   = (String) s.get("name");
+                String stageStatus = (String) s.get("status");
+                long   durSeconds  = s.get("durationMillis") instanceof Number
+                    ? ((Number) s.get("durationMillis")).longValue() / 1000 : 0;
+
                 Map<String, Object> stage = new HashMap<>();
-                stage.put("name",            s.get("name"));
-                stage.put("status",          s.get("status"));
+                stage.put("name",            stageName);
+                stage.put("status",          stageStatus);
                 stage.put("durationMillis",  s.get("durationMillis"));
-                stage.put("durationSeconds", s.get("durationMillis") instanceof Number
-                    ? ((Number) s.get("durationMillis")).longValue() / 1000 : 0);
+                stage.put("durationSeconds", durSeconds);
                 stages.add(stage);
+
+                // Persist to stage_history (idempotent — skip if already stored)
+                if (buildNumber != null && stageName != null
+                        && !stageRecordRepository.existsByJobNameAndBuildNumberAndStageName(
+                                jobName, buildNumber, stageName)) {
+                    stageRecordRepository.save(new com.example.crudspring.models.StageRecord(
+                        jobName, buildNumber, stageName, durSeconds,
+                        stageStatus != null ? stageStatus : "UNKNOWN",
+                        java.time.LocalDateTime.now()
+                    ));
+                }
             }
-            log.info("[STAGES] job={} stages={}", jobName, stages.size());
+            log.info("[STAGES] job={} stages={} build={}", jobName, stages.size(), buildNumber);
             return stages;
         } catch (Exception e) {
             log.debug("[STAGES] Not available for job={}: {}", jobName, e.getMessage());
             return java.util.Collections.emptyList();
         }
+    }
+
+    /**
+     * Aggregates stage_history records for a job into cross-build analytics.
+     * Returns per-stage avg/max duration, failure rate, % of pipeline, and
+     * duration sparkline history. Sorted slowest-first.
+     */
+    public StageAnalyticsResponse getStageAnalytics(String jobName) {
+        List<com.example.crudspring.models.StageRecord> records =
+            stageRecordRepository.findByJobNameOrderByBuildNumberAsc(jobName);
+
+        if (records.isEmpty()) {
+            return new StageAnalyticsResponse(jobName, 0, java.util.Collections.emptyList(), null, null);
+        }
+
+        // Group by stage name (preserve insertion order for first-seen ordering)
+        java.util.LinkedHashMap<String, List<com.example.crudspring.models.StageRecord>> byStage =
+            new java.util.LinkedHashMap<>();
+        for (com.example.crudspring.models.StageRecord r : records) {
+            byStage.computeIfAbsent(r.getStageName(), k -> new ArrayList<>()).add(r);
+        }
+
+        // Distinct build count
+        long buildsAnalyzed = records.stream()
+            .map(com.example.crudspring.models.StageRecord::getBuildNumber)
+            .distinct().count();
+
+        // Compute per-stage stats
+        List<StageStats> stats = new ArrayList<>();
+        double totalAvgPipeline = 0;
+
+        for (Map.Entry<String, List<com.example.crudspring.models.StageRecord>> entry : byStage.entrySet()) {
+            List<com.example.crudspring.models.StageRecord> stageRecs = entry.getValue();
+            double avg = stageRecs.stream().mapToLong(com.example.crudspring.models.StageRecord::getDurationSeconds).average().orElse(0);
+            long   max = stageRecs.stream().mapToLong(com.example.crudspring.models.StageRecord::getDurationSeconds).max().orElse(0);
+            long   failures = stageRecs.stream().filter(r -> "FAILED".equalsIgnoreCase(r.getStatus())).count();
+            double failRate = stageRecs.isEmpty() ? 0 : (double) failures / stageRecs.size();
+
+            List<Long> history = stageRecs.stream()
+                .map(com.example.crudspring.models.StageRecord::getDurationSeconds)
+                .collect(Collectors.toList());
+            if (history.size() > 20) history = history.subList(history.size() - 20, history.size());
+
+            stats.add(new StageStats(entry.getKey(), round2(avg), max,
+                stageRecs.size(), (int) failures, round2(failRate), 0.0, history));
+            totalAvgPipeline += avg;
+        }
+
+        // Fill in % of pipeline now that we have totals
+        final double total = totalAvgPipeline > 0 ? totalAvgPipeline : 1;
+        stats = stats.stream()
+            .map(s -> new StageStats(s.stageName(), s.avgDurationSeconds(), s.maxDurationSeconds(),
+                s.totalRuns(), s.failureCount(), s.failureRate(),
+                round2(s.avgDurationSeconds() / total * 100), s.durationHistory()))
+            .sorted((a, b) -> Double.compare(b.avgDurationSeconds(), a.avgDurationSeconds()))
+            .collect(Collectors.toList());
+
+        String bottleneck      = stats.isEmpty() ? null : stats.get(0).stageName();
+        String failureHotspot  = stats.stream()
+            .filter(s -> s.failureCount() > 0)
+            .max(java.util.Comparator.comparingDouble(StageStats::failureRate))
+            .map(StageStats::stageName).orElse(null);
+
+        return new StageAnalyticsResponse(jobName, (int) buildsAnalyzed, stats, bottleneck, failureHotspot);
     }
 
     // ── DORA Metrics ─────────────────────────────────────────────────────────────
