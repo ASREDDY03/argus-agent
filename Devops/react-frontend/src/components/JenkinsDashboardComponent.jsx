@@ -9,6 +9,7 @@ import {
 import JobDrawer from './JobDrawer';
 import ConfigModal from './ConfigModal';
 import DoraMetricsDashboard from './DoraMetricsDashboard';
+import ArgusChat from './ArgusChat';
 
 // ── Main component ─────────────────────────────────────────────────────────────
 
@@ -39,6 +40,10 @@ class JenkinsDashboardComponent extends Component {
             loadingAlerts: false,
             doraData: null,
             loadingDora: false,
+            showChat: false,
+            chatMessages: [],
+            chatLoading: false,
+            chatInput: '',
             wsConnected: false,
             jenkinsConfig: {
                 url: 'http://localhost:8080',
@@ -60,6 +65,7 @@ class JenkinsDashboardComponent extends Component {
         this.closeDrawer         = this.closeDrawer.bind(this);
         this.triggerBuild        = this.triggerBuild.bind(this);
         this.loadTrendsTab       = this.loadTrendsTab.bind(this);
+        this.sendChatMessage     = this.sendChatMessage.bind(this);
     }
 
     componentDidMount() {
@@ -182,6 +188,32 @@ class JenkinsDashboardComponent extends Component {
             .catch(() => this.setState({ loadingDora: false }));
     }
 
+    sendChatMessage() {
+        const { chatInput, chatMessages } = this.state;
+        const question = chatInput.trim();
+        if (!question) return;
+        this.setState({ chatLoading: true, chatInput: '' });
+        JenkinsService.askArgus(question)
+            .then(res => {
+                const { answer, contextJobCount, timestamp } = res.data;
+                this.setState(prev => ({
+                    chatMessages: [...prev.chatMessages, { question, answer, jobCount: contextJobCount, timestamp }],
+                    chatLoading: false,
+                }));
+            })
+            .catch(err => {
+                this.setState(prev => ({
+                    chatMessages: [...prev.chatMessages, {
+                        question,
+                        answer: 'Error: ' + (err.message || 'Could not reach Argus backend.'),
+                        jobCount: 0,
+                        timestamp: '',
+                    }],
+                    chatLoading: false,
+                }));
+            });
+    }
+
     fetchIncidents() {
         fetch('/api/fleet/incidents')
             .then(r => r.json())
@@ -262,7 +294,8 @@ class JenkinsDashboardComponent extends Component {
         const { jobs, loading, error, jobDetails, jobSummary, jobStages, selectedJob, showDetails,
                 showConfig, demoMode, activeTab, search, statusFilter, darkMode, jenkinsConfig,
                 triggeringJob, triggerMsg, trendsData, loadingTrends, wsConnected,
-                alerts, loadingAlerts, doraData, loadingDora, incidents } = this.state;
+                alerts, loadingAlerts, doraData, loadingDora, incidents,
+                showChat, chatMessages, chatLoading, chatInput } = this.state;
 
         // Memoize filtered list — recompute when jobs, search, or statusFilter changes.
         if (this._filteredDeps?.[0] !== jobs || this._filteredDeps?.[1] !== search
@@ -349,6 +382,14 @@ class JenkinsDashboardComponent extends Component {
                             title="Configure Jenkins URL, username and API token"
                         >
                             ⚙ Configure Jenkins
+                        </button>
+                        <button
+                            className={`btn ${showChat ? 'btn-primary' : 'btn-ghost'}`}
+                            onClick={() => this.setState({ showChat: !showChat })}
+                            title="Ask Argus — AI assistant with live fleet context"
+                            style={showChat ? {} : { borderColor: 'rgba(67,97,238,0.4)', color: '#818cf8' }}
+                        >
+                            🔭 Ask Argus
                         </button>
                         <button
                             className="btn btn-primary"
@@ -823,6 +864,18 @@ class JenkinsDashboardComponent extends Component {
                         triggeringJob={triggeringJob}
                         onClose={this.closeDrawer}
                         onTriggerBuild={this.triggerBuild}
+                    />
+                )}
+
+                {/* ── Ask Argus chat panel ── */}
+                {showChat && (
+                    <ArgusChat
+                        messages={chatMessages}
+                        loading={chatLoading}
+                        input={chatInput}
+                        onInputChange={v => this.setState({ chatInput: v })}
+                        onSend={this.sendChatMessage}
+                        onClose={() => this.setState({ showChat: false })}
                     />
                 )}
 
