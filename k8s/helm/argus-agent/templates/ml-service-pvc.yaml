@@ -1,0 +1,19 @@
+{{- if .Values.mlService.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "argus-agent.fullname" . }}-ml-data
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "argus-agent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ml-service
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.mlService.persistence.storageClass }}
+  storageClassName: {{ .Values.mlService.persistence.storageClass | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.mlService.persistence.size }}
+{{- end }}

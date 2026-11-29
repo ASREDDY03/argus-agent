@@ -1,0 +1,48 @@
+# ── Example override values for a real deployment ───────────────────────────
+# Usage:
+#   helm install argus-agent ./helm/argus-agent -f helm/values-example.yaml
+#
+# Never commit real secrets — this file is for reference only.
+
+image:
+  registry: ghcr.io/asreddy03   # or your DockerHub namespace
+  pullPolicy: Always
+
+backend:
+  tag: "1.0.0"
+  jenkins:
+    url: "http://jenkins.internal:8080"
+    job: "frontend-deploy"
+    user: "admin"
+    token: "REPLACE_ME"             # jenkins API token
+  anthropicApiKey: "REPLACE_ME"    # sk-ant-...
+  slackWebhookUrl: "REPLACE_ME"    # https://hooks.slack.com/services/...
+
+mlService:
+  tag: "1.0.0"
+
+frontend:
+  tag: "1.0.0"
+
+mysql:
+  auth:
+    database: argus_db
+    username: argus_user
+    password: "REPLACE_ME"
+    rootPassword: "REPLACE_ME"
+  persistence:
+    size: 10Gi
+
+ingress:
+  enabled: true
+  className: nginx
+  host: argus.yourdomain.com
+  tls:
+    enabled: true
+    secretName: argus-tls   # created by cert-manager or manually
+
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 3
+  targetCPUUtilizationPercentage: 70

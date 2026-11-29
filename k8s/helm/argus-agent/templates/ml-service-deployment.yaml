@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "argus-agent.fullname" . }}-ml-service
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "argus-agent.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ml-service
+spec:
+  replicas: {{ .Values.mlService.replicas }}
+  selector:
+    matchLabels:
+      {{- include "argus-agent.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: ml-service
+  template:
+    metadata:
+      labels:
+        {{- include "argus-agent.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: ml-service
+    spec:
+      containers:
+        - name: ml-service
+          image: {{ if .Values.image.registry }}{{ .Values.image.registry }}/{{ end }}{{ .Values.mlService.image }}:{{ .Values.mlService.tag }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - containerPort: {{ .Values.mlService.port }}
+              name: http
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.mlService.probes.liveness.path }}
+              port: {{ .Values.mlService.port }}
+            initialDelaySeconds: {{ .Values.mlService.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.mlService.probes.liveness.periodSeconds }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.mlService.probes.readiness.path }}
+              port: {{ .Values.mlService.port }}
+            initialDelaySeconds: {{ .Values.mlService.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.mlService.probes.readiness.periodSeconds }}
+          resources:
+            {{- toYaml .Values.mlService.resources | nindent 12 }}
+          volumeMounts:
+            - name: ml-data
+              mountPath: /data
+      volumes:
+        - name: ml-data
+          {{- if .Values.mlService.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "argus-agent.fullname" . }}-ml-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
