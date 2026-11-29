@@ -59,6 +59,10 @@ class JenkinsService {
     askArgus(question) {
         return axios.post(`${API_BASE_URL}/argus/ask`, { question });
     }
+
+    getStageAnalytics(jobName) {
+        return axios.get(`${API_BASE_URL}/jobs/${encodeURIComponent(jobName)}/stages/analytics`);
+    }
 }
 
 export default new JenkinsService(); 

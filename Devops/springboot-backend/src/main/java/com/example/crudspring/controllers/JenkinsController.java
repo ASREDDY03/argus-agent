@@ -21,6 +21,7 @@ import com.example.crudspring.dto.AskArgusRequest;
 import com.example.crudspring.dto.AskArgusResponse;
 import com.example.crudspring.dto.DebugConnectionResponse;
 import com.example.crudspring.dto.DoraMetricsResponse;
+import com.example.crudspring.dto.StageAnalyticsResponse;
 import com.example.crudspring.dto.JenkinsConfigView;
 import com.example.crudspring.dto.JobInsightsResponse;
 import com.example.crudspring.dto.StatusResponse;
@@ -139,6 +140,12 @@ public class JenkinsController {
     @GetMapping("/api/jobs/{jobName}/stages")
     public List<Map<String, Object>> getJobStages(@PathVariable String jobName) {
         return jenkinsService.getJobStages(jobName);
+    }
+
+    @Operation(summary = "Cross-build stage analytics — avg/max duration, failure rate, bottleneck, % of pipeline")
+    @GetMapping("/api/jobs/{jobName}/stages/analytics")
+    public StageAnalyticsResponse getStageAnalytics(@PathVariable String jobName) {
+        return jenkinsService.getStageAnalytics(jobName);
     }
 
     @GetMapping("/api/jobs/{jobName}/history/export")
