@@ -8,6 +8,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
@@ -33,7 +34,22 @@ public class ClaudeInsightService {
     @Value("${ollama.model:qwen2.5-coder:14b}")
     private String ollamaModel;
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    // Claude API: 30 s read timeout (remote LLM inference can be slow)
+    private final RestTemplate claudeRestTemplate;
+    // Ollama: 4 s connect + 10 s read — if Ollama is not running we fail fast
+    private final RestTemplate ollamaRestTemplate;
+
+    public ClaudeInsightService() {
+        this.claudeRestTemplate = buildRestTemplate(5_000, 30_000);
+        this.ollamaRestTemplate  = buildRestTemplate(4_000, 10_000);
+    }
+
+    private static RestTemplate buildRestTemplate(int connectMs, int readMs) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(connectMs);
+        factory.setReadTimeout(readMs);
+        return new RestTemplate(factory);
+    }
 
     /**
      * Get AI insight for an anomalous or failed build.
@@ -79,7 +95,7 @@ public class ClaudeInsightService {
         headers.set("x-api-key", anthropicApiKey);
         headers.set("anthropic-version", "2023-06-01");
 
-        ResponseEntity<String> response = restTemplate.exchange(
+        ResponseEntity<String> response = claudeRestTemplate.exchange(
             CLAUDE_API_URL, HttpMethod.POST, new HttpEntity<>(requestBody, headers), String.class
         );
 
@@ -117,7 +133,7 @@ public class ClaudeInsightService {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
 
-            ResponseEntity<String> response = restTemplate.exchange(
+            ResponseEntity<String> response = ollamaRestTemplate.exchange(
                 ollamaUrl + "/api/generate",
                 HttpMethod.POST,
                 new HttpEntity<>(requestBody, headers),
