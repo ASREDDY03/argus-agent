@@ -21,6 +21,7 @@ import com.example.crudspring.dto.AskArgusRequest;
 import com.example.crudspring.dto.AskArgusResponse;
 import com.example.crudspring.dto.DebugConnectionResponse;
 import com.example.crudspring.dto.DoraMetricsResponse;
+import com.example.crudspring.dto.RunbookResponse;
 import com.example.crudspring.dto.StageAnalyticsResponse;
 import com.example.crudspring.dto.JenkinsConfigView;
 import com.example.crudspring.dto.JobInsightsResponse;
@@ -31,6 +32,7 @@ import com.example.crudspring.models.JobInsightHistory;
 import com.example.crudspring.repository.AlertRecordRepository;
 import com.example.crudspring.services.AskArgusService;
 import com.example.crudspring.services.JenkinsService;
+import com.example.crudspring.services.RunbookService;
 import com.example.crudspring.models.JenkinsJob;
 import com.example.crudspring.models.JenkinsBuildSummary;
 import com.example.crudspring.websocket.JenkinsPoller;
@@ -47,17 +49,20 @@ public class JenkinsController {
     private final JenkinsPoller jenkinsPoller;
     private final AlertRecordRepository alertRecordRepository;
     private final AskArgusService askArgusService;
+    private final RunbookService runbookService;
 
     @Value("${demo.mode.enabled:false}")
     private boolean demoModeEnabled;
 
     public JenkinsController(JenkinsService jenkinsService, JenkinsPoller jenkinsPoller,
                              AlertRecordRepository alertRecordRepository,
-                             AskArgusService askArgusService) {
+                             AskArgusService askArgusService,
+                             RunbookService runbookService) {
         this.jenkinsService        = jenkinsService;
         this.jenkinsPoller         = jenkinsPoller;
         this.alertRecordRepository = alertRecordRepository;
         this.askArgusService       = askArgusService;
+        this.runbookService        = runbookService;
     }
 
     @Operation(summary = "List all monitored jobs with latest status and ML scores")
@@ -224,6 +229,26 @@ public class JenkinsController {
             jenkinsPoller.pushNow();
         }).start();
         return ResponseEntity.ok(Map.of("status", "accepted", "job", jobName));
+    }
+
+    @Operation(summary = "Generate a new on-call runbook for a job via Claude (synchronous, ~5–10s)")
+    @PostMapping("/api/jobs/{jobName}/runbook/generate")
+    public RunbookResponse generateRunbook(@PathVariable String jobName) {
+        return runbookService.generate(jobName);
+    }
+
+    @Operation(summary = "Get the latest generated runbook for a job")
+    @GetMapping("/api/jobs/{jobName}/runbook")
+    public ResponseEntity<RunbookResponse> getLatestRunbook(@PathVariable String jobName) {
+        return runbookService.getLatest(jobName)
+                .map(ResponseEntity::ok)
+                .orElse(ResponseEntity.noContent().build());
+    }
+
+    @Operation(summary = "Get the last 5 runbooks for a job (newest first)")
+    @GetMapping("/api/jobs/{jobName}/runbook/history")
+    public List<RunbookResponse> getRunbookHistory(@PathVariable String jobName) {
+        return runbookService.getHistory(jobName);
     }
 
     @GetMapping("/api/alerts")

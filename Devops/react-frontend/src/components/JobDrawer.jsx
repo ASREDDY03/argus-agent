@@ -5,6 +5,7 @@ import {
     HealthScore, RiskBadge, FlakyBadge, ProbabilityBar, StageTimeline,
 } from './ui/MiniComponents';
 import StageAnalytics from './StageAnalytics';
+import RunbookPanel from './RunbookPanel';
 import JenkinsService from '../services/JenkinsService';
 
 // ── Build Trend Chart (SVG bar chart) ────────────────────────────────────────
@@ -400,6 +401,14 @@ export default function JobDrawer({
                                         />
                                     )}
                                 </div>
+                            )}
+
+                            {/* On-Call Runbook */}
+                            {!demoMode && (
+                                <RunbookPanel
+                                    jobName={selectedJob?.jobName}
+                                    jobDetails={jobDetails}
+                                />
                             )}
 
                             {/* AI Insight History */}
