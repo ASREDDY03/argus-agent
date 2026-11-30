@@ -11,6 +11,7 @@ import com.example.crudspring.repository.AlertRecordRepository;
 import com.example.crudspring.services.AskArgusService;
 import com.example.crudspring.services.EmployeService;
 import com.example.crudspring.services.JenkinsService;
+import com.example.crudspring.services.RunbookService;
 import com.example.crudspring.websocket.JenkinsPoller;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -43,6 +44,7 @@ class JenkinsControllerTest {
     @MockBean JenkinsPoller           jenkinsPoller;
     @MockBean AlertRecordRepository   alertRecordRepository;
     @MockBean AskArgusService         askArgusService;  // added in feat/ask-argus-chat
+    @MockBean RunbookService          runbookService;   // added in feat/runbook-generator
     @MockBean EmployeService          employeService;   // needed by CrudSpringApplication CommandLineRunner
 
     // ── GET /api/jobs ─────────────────────────────────────────────────────────

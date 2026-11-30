@@ -71,6 +71,18 @@ class JenkinsService {
     getFleetHealthHistory() {
         return axios.get(`${API_BASE_URL}/metrics/fleet-health`);
     }
+
+    generateRunbook(jobName) {
+        return axios.post(`${API_BASE_URL}/jobs/${encodeURIComponent(jobName)}/runbook/generate`);
+    }
+
+    getLatestRunbook(jobName) {
+        return axios.get(`${API_BASE_URL}/jobs/${encodeURIComponent(jobName)}/runbook`);
+    }
+
+    getRunbookHistory(jobName) {
+        return axios.get(`${API_BASE_URL}/jobs/${encodeURIComponent(jobName)}/runbook/history`);
+    }
 }
 
 export default new JenkinsService(); 
