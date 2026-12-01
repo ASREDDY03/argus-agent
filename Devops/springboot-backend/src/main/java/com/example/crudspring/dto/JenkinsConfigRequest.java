@@ -27,7 +27,9 @@ public record JenkinsConfigRequest(
 
     String slackWebhookUrl,
 
-    String slaDurationSeconds
+    String slaDurationSeconds,
+
+    String appBaseUrl
 ) {
     /** Convert to the Map<String,String> expected by JenkinsService.updateJenkinsConfig(). */
     public Map<String, String> toMap() {
@@ -38,6 +40,7 @@ public record JenkinsConfigRequest(
         if (job              != null) m.put("job",              job);
         if (slackWebhookUrl  != null) m.put("slackWebhookUrl",  slackWebhookUrl);
         if (slaDurationSeconds != null) m.put("slaDurationSeconds", slaDurationSeconds);
+        if (appBaseUrl       != null) m.put("appBaseUrl",       appBaseUrl);
         return m;
     }
 }

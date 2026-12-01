@@ -41,6 +41,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
@@ -74,6 +75,7 @@ public class JenkinsService {
     private String jenkinsUser;
     private String jenkinsToken;
     private String slackWebhookUrl;     // per-client, stored in DB
+    private String appBaseUrl;          // public UI URL for Slack deep-links
     private Long   slaDurationSeconds;  // 0 / null = disabled
 
     @Value("${ml.service.url}")
@@ -234,6 +236,7 @@ public class JenkinsService {
             this.jenkinsUser     = saved.getUser();
             this.jenkinsToken    = saved.getToken();
             this.slackWebhookUrl    = saved.getSlackWebhookUrl();
+            this.appBaseUrl         = saved.getAppBaseUrl();
             this.slaDurationSeconds = saved.getSlaDurationSeconds();
             log.info("[CONFIG] Loaded Jenkins config from database");
         }, () -> {
@@ -258,6 +261,7 @@ public class JenkinsService {
             if (config.containsKey("token"))            this.jenkinsToken    = config.get("token");
             if (config.containsKey("job"))              this.jobName         = config.get("job");
             if (config.containsKey("slackWebhookUrl"))  this.slackWebhookUrl = config.get("slackWebhookUrl");
+            if (config.containsKey("appBaseUrl"))        this.appBaseUrl      = config.get("appBaseUrl");
             if (config.containsKey("slaDurationSeconds") && !config.get("slaDurationSeconds").isBlank()) {
                 try { this.slaDurationSeconds = Long.parseLong(config.get("slaDurationSeconds")); }
                 catch (NumberFormatException ignored) {}
@@ -276,6 +280,7 @@ public class JenkinsService {
             saved.setUser(this.jenkinsUser);
             saved.setToken(this.jenkinsToken);
             saved.setSlackWebhookUrl(this.slackWebhookUrl);
+            saved.setAppBaseUrl(this.appBaseUrl);
             saved.setSlaDurationSeconds(this.slaDurationSeconds);
             configRepository.save(saved);
             log.info("[CONFIG] Jenkins config saved to database");
@@ -305,7 +310,7 @@ public class JenkinsService {
         String sla = this.slaDurationSeconds != null && this.slaDurationSeconds > 0
             ? String.valueOf(this.slaDurationSeconds) : "";
 
-        return new JenkinsConfigView(url, user, job, maskedToken, slackConfigured, maskedSlack, sla);
+        return new JenkinsConfigView(url, user, job, maskedToken, slackConfigured, maskedSlack, sla, this.appBaseUrl);
     }
 
     public JenkinsBuildSummary getLatestBuildSummary(String jobName) {
@@ -914,7 +919,7 @@ public class JenkinsService {
                 .map(JobInsightCache::isSnoozed).orElse(false);
             if ("SUCCESS".equalsIgnoreCase(currentStatus) && "FAILURE".equalsIgnoreCase(previousStatus)
                     && !jobIsSnoozed) {
-                slackAlertService.sendRecoveryAlert(slackWebhookUrl, jobName, latest.getDuration());
+                slackAlertService.sendRecoveryAlert(slackWebhookUrl, jobName, latest.getDuration(), appBaseUrl);
                 lastAlertTime.remove(jobName); // reset cooldown so next failure alerts immediately
             }
 
@@ -953,7 +958,7 @@ public class JenkinsService {
             if (slaBreach) {
                 log.info("[SLA] Breach for job={} duration={}s sla={}s", jobName, latest.getDuration(), slaDurationSeconds);
                 if (!jobIsSnoozed && canAlert(jobName + "_sla")) {
-                    slackAlertService.sendSlaBreachAlert(slackWebhookUrl, jobName, latest.getDuration(), slaDurationSeconds);
+                    slackAlertService.sendSlaBreachAlert(slackWebhookUrl, jobName, latest.getDuration(), slaDurationSeconds, appBaseUrl);
                     markAlerted(jobName + "_sla");
                 }
             }
@@ -972,18 +977,19 @@ public class JenkinsService {
             if (anomaly) {
                 String buildLog = fetchBuildLog(jobName);
                 insight = claudeInsightService.getInsight(jobName, latest.getDuration(), isFailure, buildLog);
-                boolean isSnoozed = insightCacheRepository.findById(jobName)
-                    .map(JobInsightCache::isSnoozed).orElse(false);
+                Optional<JobInsightCache> alertCache = insightCacheRepository.findById(jobName);
+                boolean isSnoozed = alertCache.map(JobInsightCache::isSnoozed).orElse(false);
                 if (isSnoozed) {
                     log.info("[ALERT] Suppressed — job={} is snoozed", jobName);
                 } else if (canAlert(jobName)) {
+                    String riskLevel = alertCache.map(c -> c.getRiskLevel() != null ? c.getRiskLevel() : "UNKNOWN").orElse("UNKNOWN");
                     String escalatedInsight = streak >= 3
                         ? String.format("🚨 %d consecutive failures — %s", streak, insight)
                         : insight;
                     if (isFailure) {
-                        slackAlertService.sendBuildFailureAlert(slackWebhookUrl, jobName, latest.getDuration(), escalatedInsight);
+                        slackAlertService.sendBuildFailureAlert(slackWebhookUrl, jobName, latest.getDuration(), escalatedInsight, streak, riskLevel, appBaseUrl);
                     } else {
-                        slackAlertService.sendAnomalyAlert(slackWebhookUrl, jobName, latest.getDuration(), escalatedInsight);
+                        slackAlertService.sendAnomalyAlert(slackWebhookUrl, jobName, latest.getDuration(), escalatedInsight, streak, riskLevel, appBaseUrl);
                     }
                     markAlerted(jobName);
                     log.info("[ALERT] Slack alert sent for job={} streak={}", jobName, streak);

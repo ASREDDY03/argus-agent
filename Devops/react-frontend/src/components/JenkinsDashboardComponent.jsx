@@ -53,6 +53,7 @@ class JenkinsDashboardComponent extends Component {
                 job: 'test-job',
                 slackWebhookUrl: '',
                 slaDurationSeconds: '',
+                appBaseUrl: '',
             },
         };
         this.ws = null;
