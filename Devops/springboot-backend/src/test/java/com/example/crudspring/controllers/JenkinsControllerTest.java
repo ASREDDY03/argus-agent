@@ -180,7 +180,7 @@ class JenkinsControllerTest {
 
     @Test
     void getConfig_returns200() throws Exception {
-        JenkinsConfigView view = new JenkinsConfigView("http://jenkins:8080", "admin", "my-job", "***", false, null, null);
+        JenkinsConfigView view = new JenkinsConfigView("http://jenkins:8080", "admin", "my-job", "***", false, null, null, null);
         when(jenkinsService.getJenkinsConfig()).thenReturn(view);
 
         mvc.perform(get("/api/jenkins/config"))

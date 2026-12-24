@@ -4,6 +4,7 @@ import com.example.crudspring.dto.JenkinsConfigView;
 import com.example.crudspring.dto.JobInsightsResponse;
 import com.example.crudspring.dto.StatusResponse;
 import com.example.crudspring.models.BuildRecord;
+import com.example.crudspring.models.JenkinsConfig;
 import com.example.crudspring.models.JenkinsJob;
 import com.example.crudspring.models.StageRecord;
 import com.example.crudspring.repository.BuildRecordRepository;
@@ -18,7 +19,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestTemplate;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -31,6 +36,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -53,6 +61,7 @@ class JenkinsServiceTest {
     @Mock JobInsightHistoryRepository   insightHistoryRepository;
     @Mock StageRecordRepository         stageRecordRepository;
     @Mock FleetHealthSnapshotRepository fleetHealthRepository;
+    @Mock RestTemplate                  mockRestTemplate;
 
     // Constructed manually so we can inject the real SimpleMeterRegistry
     private JenkinsService service;
@@ -641,5 +650,208 @@ class JenkinsServiceTest {
         ReflectionTestUtils.invokeMethod(service, "recordFleetHealthSnapshot");
         org.mockito.Mockito.verify(fleetHealthRepository)
                 .save(org.mockito.ArgumentMatchers.any(com.example.crudspring.models.FleetHealthSnapshot.class));
+    }
+
+    // ── getAllJobs ─────────────────────────────────────────────────────────────
+    // These tests inject a mock RestTemplate so we can control the HTTP layer.
+
+    private void injectMockRestTemplate() {
+        ReflectionTestUtils.setField(service, "restTemplate", mockRestTemplate);
+    }
+
+    private Map<String, Object> buildLastBuild(String status, long durationMs, long timestampMs) {
+        Map<String, Object> b = new HashMap<>();
+        b.put("result", status);
+        b.put("duration", durationMs);
+        b.put("timestamp", timestampMs);
+        return b;
+    }
+
+    private Map<String, Object> jobsBody(Map<String, Object>... jobEntries) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("jobs", Arrays.asList(jobEntries));
+        return body;
+    }
+
+    @Test
+    void getAllJobs_happyPath_returnsMappedList() {
+        injectMockRestTemplate();
+        long now = System.currentTimeMillis();
+        Map<String, Object> entry = new HashMap<>();
+        entry.put("name", "my-pipeline");
+        entry.put("lastBuild", buildLastBuild("SUCCESS", 45_000L, now));
+        when(mockRestTemplate.exchange(anyString(), eq(HttpMethod.GET), any(), eq(Map.class)))
+            .thenReturn(ResponseEntity.ok(jobsBody(entry)));
+        when(insightCacheRepository.findById("my-pipeline")).thenReturn(Optional.empty());
+
+        List<JenkinsJob> jobs = service.getAllJobs();
+
+        assertThat(jobs).hasSize(1);
+        assertThat(jobs.get(0).getJobName()).isEqualTo("my-pipeline");
+        assertThat(jobs.get(0).getStatus()).isEqualTo("SUCCESS");
+        assertThat(jobs.get(0).getDuration()).isEqualTo(45L);
+    }
+
+    @Test
+    void getAllJobs_noLastBuild_setsUnknownStatus() {
+        injectMockRestTemplate();
+        Map<String, Object> entry = new HashMap<>();
+        entry.put("name", "no-builds-job");
+        entry.put("lastBuild", null);
+        when(mockRestTemplate.exchange(anyString(), eq(HttpMethod.GET), any(), eq(Map.class)))
+            .thenReturn(ResponseEntity.ok(jobsBody(entry)));
+        when(insightCacheRepository.findById("no-builds-job")).thenReturn(Optional.empty());
+
+        List<JenkinsJob> jobs = service.getAllJobs();
+
+        assertThat(jobs).hasSize(1);
+        assertThat(jobs.get(0).getStatus()).isEqualTo("UNKNOWN");
+    }
+
+    @Test
+    void getAllJobs_inProgressBuild_setsInProgressStatus() {
+        injectMockRestTemplate();
+        Map<String, Object> lastBuild = new HashMap<>();
+        lastBuild.put("result", null);
+        lastBuild.put("duration", null);   // still running — no duration yet
+        lastBuild.put("timestamp", null);
+        Map<String, Object> entry = new HashMap<>();
+        entry.put("name", "running-job");
+        entry.put("lastBuild", lastBuild);
+        when(mockRestTemplate.exchange(anyString(), eq(HttpMethod.GET), any(), eq(Map.class)))
+            .thenReturn(ResponseEntity.ok(jobsBody(entry)));
+        when(insightCacheRepository.findById("running-job")).thenReturn(Optional.empty());
+
+        List<JenkinsJob> jobs = service.getAllJobs();
+
+        assertThat(jobs).hasSize(1);
+        assertThat(jobs.get(0).getStatus()).isEqualTo("IN_PROGRESS");
+    }
+
+    @Test
+    void getAllJobs_jenkinsUnreachable_returnsEmptyList() {
+        injectMockRestTemplate();
+        when(mockRestTemplate.exchange(anyString(), eq(HttpMethod.GET), any(), eq(Map.class)))
+            .thenThrow(new ResourceAccessException("Connection refused"));
+
+        List<JenkinsJob> jobs = service.getAllJobs();
+
+        assertThat(jobs).isEmpty();
+    }
+
+    @Test
+    void getAllJobs_nullJobsArray_returnsEmptyList() {
+        injectMockRestTemplate();
+        Map<String, Object> body = new HashMap<>();
+        body.put("jobs", null);
+        when(mockRestTemplate.exchange(anyString(), eq(HttpMethod.GET), any(), eq(Map.class)))
+            .thenReturn(ResponseEntity.ok(body));
+
+        List<JenkinsJob> jobs = service.getAllJobs();
+
+        assertThat(jobs).isEmpty();
+    }
+
+    @Test
+    void getAllJobs_multipleJobs_mapsAllCorrectly() {
+        injectMockRestTemplate();
+        long now = System.currentTimeMillis();
+        Map<String, Object> entry1 = new HashMap<>();
+        entry1.put("name", "job-a");
+        entry1.put("lastBuild", buildLastBuild("SUCCESS", 30_000L, now));
+        Map<String, Object> entry2 = new HashMap<>();
+        entry2.put("name", "job-b");
+        entry2.put("lastBuild", buildLastBuild("FAILURE", 10_000L, now));
+        when(mockRestTemplate.exchange(anyString(), eq(HttpMethod.GET), any(), eq(Map.class)))
+            .thenReturn(ResponseEntity.ok(jobsBody(entry1, entry2)));
+        when(insightCacheRepository.findById(anyString())).thenReturn(Optional.empty());
+
+        List<JenkinsJob> jobs = service.getAllJobs();
+
+        assertThat(jobs).hasSize(2);
+        assertThat(jobs).extracting(JenkinsJob::getJobName)
+            .containsExactlyInAnyOrder("job-a", "job-b");
+        assertThat(jobs).extracting(JenkinsJob::getStatus)
+            .containsExactlyInAnyOrder("SUCCESS", "FAILURE");
+    }
+
+    // ── updateJenkinsConfig — success path ────────────────────────────────────
+
+    @Test
+    void updateJenkinsConfig_validUrl_savesAndReturnsSuccess() {
+        injectMockRestTemplate();
+        // getAllJobs() called internally as a connection test
+        Map<String, Object> body = new HashMap<>();
+        body.put("jobs", List.of());
+        when(mockRestTemplate.exchange(anyString(), eq(HttpMethod.GET), any(), eq(Map.class)))
+            .thenReturn(ResponseEntity.ok(body));
+        when(configRepository.findTopByOrderByIdDesc()).thenReturn(Optional.of(new JenkinsConfig()));
+
+        StatusResponse resp = service.updateJenkinsConfig(
+            Map.of("url", "http://new-jenkins:9090", "user", "ci", "token", "abc123"));
+
+        assertThat(resp.status()).isEqualTo("success");
+        verify(configRepository).save(any(JenkinsConfig.class));
+    }
+
+    @Test
+    void updateJenkinsConfig_slaDurationParsed_setsField() {
+        injectMockRestTemplate();
+        Map<String, Object> body = new HashMap<>();
+        body.put("jobs", List.of());
+        when(mockRestTemplate.exchange(anyString(), eq(HttpMethod.GET), any(), eq(Map.class)))
+            .thenReturn(ResponseEntity.ok(body));
+        when(configRepository.findTopByOrderByIdDesc()).thenReturn(Optional.empty());
+
+        service.updateJenkinsConfig(Map.of("url", "http://jenkins:8080", "slaDurationSeconds", "120"));
+
+        Long sla = (Long) ReflectionTestUtils.getField(service, "slaDurationSeconds");
+        assertThat(sla).isEqualTo(120L);
+    }
+
+    @Test
+    void updateJenkinsConfig_blankSla_disablesSla() {
+        injectMockRestTemplate();
+        ReflectionTestUtils.setField(service, "slaDurationSeconds", 60L);
+        Map<String, Object> body = new HashMap<>();
+        body.put("jobs", List.of());
+        when(mockRestTemplate.exchange(anyString(), eq(HttpMethod.GET), any(), eq(Map.class)))
+            .thenReturn(ResponseEntity.ok(body));
+        when(configRepository.findTopByOrderByIdDesc()).thenReturn(Optional.empty());
+
+        service.updateJenkinsConfig(Map.of("url", "http://jenkins:8080", "slaDurationSeconds", ""));
+
+        Long sla = (Long) ReflectionTestUtils.getField(service, "slaDurationSeconds");
+        assertThat(sla).isNull();
+    }
+
+    @Test
+    void updateJenkinsConfig_invalidUrl_doesNotCallJenkins() {
+        injectMockRestTemplate();
+
+        service.updateJenkinsConfig(Map.of("url", "not-a-url"));
+
+        verifyNoInteractions(mockRestTemplate);
+    }
+
+    @Test
+    void updateJenkinsConfig_slackWebhookAndAppBaseUrl_persisted() {
+        injectMockRestTemplate();
+        Map<String, Object> body = new HashMap<>();
+        body.put("jobs", List.of());
+        when(mockRestTemplate.exchange(anyString(), eq(HttpMethod.GET), any(), eq(Map.class)))
+            .thenReturn(ResponseEntity.ok(body));
+        when(configRepository.findTopByOrderByIdDesc()).thenReturn(Optional.empty());
+
+        service.updateJenkinsConfig(Map.of(
+            "url",             "http://jenkins:8080",
+            "slackWebhookUrl", "https://hooks.slack.com/T/B/X",
+            "appBaseUrl",      "http://argus.example.com"
+        ));
+
+        assertThat(ReflectionTestUtils.getField(service, "slackWebhookUrl"))
+            .isEqualTo("https://hooks.slack.com/T/B/X");
+        assertThat(ReflectionTestUtils.getField(service, "appBaseUrl"))
+            .isEqualTo("http://argus.example.com");
     }
 }

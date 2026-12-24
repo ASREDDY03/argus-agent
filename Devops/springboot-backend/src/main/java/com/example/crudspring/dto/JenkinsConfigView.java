@@ -11,5 +11,6 @@ public record JenkinsConfigView(
     String token,
     boolean slackConfigured,
     String slackWebhookUrl,
-    String slaDurationSeconds
+    String slaDurationSeconds,
+    String appBaseUrl
 ) {}

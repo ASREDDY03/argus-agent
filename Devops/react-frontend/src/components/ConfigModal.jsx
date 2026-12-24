@@ -54,6 +54,24 @@ export default function ConfigModal({
                         </div>
                     </div>
 
+                    {/* Argus App URL — used for Slack deep-links */}
+                    <div style={{ marginBottom: 18 }}>
+                        <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#0f172a', marginBottom: 6 }}>
+                            Argus App URL
+                            <span style={{ fontWeight: 400, color: '#94a3b8', marginLeft: 6 }}>optional · for Slack links</span>
+                        </label>
+                        <input
+                            type="text"
+                            value={jenkinsConfig.appBaseUrl}
+                            onChange={e => onConfigChange('appBaseUrl', e.target.value)}
+                            placeholder="https://argus.mycompany.com"
+                            style={{ display: 'block', width: '100%', padding: '10px 13px', fontSize: 14, color: '#0f172a', background: '#f8faff', border: '1.5px solid #cbd5e1', borderRadius: 7, outline: 'none', fontFamily: 'system-ui, sans-serif' }}
+                        />
+                        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
+                            When set, Slack alerts include "Open in Argus" and "Generate Runbook" buttons.
+                        </div>
+                    </div>
+
                     {/* SLA threshold */}
                     <div style={{ marginBottom: 18 }}>
                         <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#0f172a', marginBottom: 6 }}>
